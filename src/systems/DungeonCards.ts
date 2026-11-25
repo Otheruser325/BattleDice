@@ -35,12 +35,19 @@ export const DUNGEON_CARD_KINDS = [
   'Soul Fest',
   "Reaper's Grace",
   'Mighty Wind',
-  'Arctic Blizzard'
+  'Arctic Blizzard',
+  'Flame Strike',
+  'Sneaky Smug',
+  'Fractural Stacking',
+  'Moisturising Melody',
+  'Awakened Dominion',
+  'Gas Giant',
+  'Entrapped Heat'
 ] as const;
 export type DungeonCardKind = (typeof DUNGEON_CARD_KINDS)[number];
 
 export const DUNGEON_CARD_MAX_STACKS = 3;
-export const DUNGEON_CARD_BASE_KILLS = 5;
+export const DUNGEON_CARD_BASE_KILLS = 4;
 export const DUNGEON_CARD_DRAFT_SIZE = 3;
 export const DUNGEON_CARD_UNIQUE_DRAW_INTERVAL = 10;
 export const DUNGEON_SCOPE_MARK_COUNT = 3;
@@ -49,6 +56,10 @@ export const DUNGEON_CARD_SWARM_MANA = 9;
 export const DUNGEON_CARD_SWARM_DAMAGE_RATE = 1.5;
 export const DUNGEON_IGNITION_DURATION = 3;
 export const DUNGEON_IGNITION_BOSS_MULTIPLIER = 0.25;
+export const DUNGEON_FLAME_STRIKE_MANA = 6;
+export const DUNGEON_SOLAR_IGNITION_RATE = 0.05;
+export const DUNGEON_SOLAR_IGNITION_TURNS = 2;
+export const DUNGEON_SOLAR_HEATWAVE_RADIUS = 2;
 
 export const DUNGEON_SLUGFEST_SKILL: DiceSkillDefinition = {
   type: 'Active',
@@ -60,6 +71,19 @@ export const DUNGEON_SLUGFEST_SKILL: DiceSkillDefinition = {
     rapidFireCount: 8,
     skillTargeting: 'Random',
 	skillSfx: 'dice_broken_skill'
+  }
+};
+
+export const DUNGEON_FLAME_STRIKE_SKILL: DiceSkillDefinition = {
+  type: 'Active',
+  title: 'Flame Strike',
+  description: 'Whips out a lash of flame, causing 300% of its basic attack to all foes caught by it.',
+  manaNeeded: DUNGEON_FLAME_STRIKE_MANA,
+  modifiers: {
+    skillDamageRate: 3,
+    hasSplash: true,
+    splashDamageRate: 3,
+    skillSfx: 'dice_fire_skill'
   }
 };
 
@@ -105,6 +129,18 @@ export function getDungeonCardSwarmSkills(count: number): DiceSkillDefinition[] 
   ];
 }
 
+export function selectCardSwarmTarget<T extends { instanceId: string }>(
+  foes: readonly T[],
+  hitCounts: ReadonlyMap<string, number>,
+  distanceFor: (foe: T) => number
+): T | undefined {
+  return [...foes].sort((left, right) =>
+    (hitCounts.get(left.instanceId) ?? 0) - (hitCounts.get(right.instanceId) ?? 0)
+    || distanceFor(left) - distanceFor(right)
+    || left.instanceId.localeCompare(right.instanceId)
+  )[0];
+}
+
 export interface DungeonCard {
   key: string;
   title: string;
@@ -125,9 +161,14 @@ export interface DungeonCardState {
   draftOffer?: DungeonCard[];
 }
 
+type NumericSkillModifierKey = {
+  [K in keyof DiceSkillModifier]-?: NonNullable<DiceSkillModifier[K]> extends number ? K : never;
+}[keyof DiceSkillModifier];
+
 export interface DungeonCardSkillOverlay {
   title: string;
   modifiers?: DiceSkillModifier;
+  modifierDelta?: Partial<Record<NumericSkillModifierKey, number>>;
   manaNeededDelta?: number;
   manaNeededCap?: number;
 }
@@ -145,20 +186,13 @@ export interface DungeonCardEffects {
   extraRevives: number;
   cardOrbitCount: number;
   cardOrbitDamageRate: number;
-  growthDeltaOverride: number;
   acidRainTurns: number;
   transformDurationBonus: number;
   rampageSplashRate: number;
-  batteryAllyManaBonus: number;
-  galeDurationBonus: number;
-  temporalAccelerationCount: number;
-  temporalDilationCount: number;
   grantedSkills: DiceSkillDefinition[];
   skillOverlays: DungeonCardSkillOverlay[];
   ignitionRate: number;
-  undeadHealthRate: number;
   soulBonusMultiplier: number;
-  reaperManaDiscount: number;
 }
 
 export interface DungeonCardPresentation {
@@ -413,6 +447,61 @@ const CARD_CONFIGS: Record<DungeonCardKind, DungeonCardConfig> = {
     values: { Legendary: 1 },
     unique: 'kind',
     typeFilter: ['Ice']
+  },
+  'Flame Strike': {
+    title: 'Flame Strike',
+    icon: '🔥',
+    rarities: ['Common'],
+    values: { Common: 3 },
+    unique: 'kind',
+    typeFilter: ['Fire']
+  },
+  'Sneaky Smug': {
+    title: 'Sneaky Smug',
+    icon: '🤫',
+    rarities: ['Rare'],
+    values: { Rare: 2 },
+    unique: 'kind',
+    typeFilter: ['Assassin']
+  },
+  'Fractural Stacking': {
+    title: 'Fractural Stacking',
+    icon: '🜂',
+    rarities: ['Common', 'Rare'],
+    values: { Common: 1, Rare: 2 },
+    typeFilter: ['Crack']
+  },
+  'Moisturising Melody': {
+    title: 'Moisturising Melody',
+    icon: '🎵',
+    rarities: ['Epic'],
+    values: { Epic: 1 },
+    unique: 'kind',
+    typeFilter: ['Reverse']
+  },
+  'Awakened Dominion': {
+    title: 'Awakened Dominion',
+    icon: '👑',
+    rarities: ['Epic'],
+    values: { Epic: 1 },
+    unique: 'kind',
+    typeFilter: ['Solitude']
+  },
+  'Gas Giant': {
+    title: 'Gas Giant',
+    icon: '🪐',
+    rarities: ['Legendary'],
+    values: { Legendary: DUNGEON_SOLAR_IGNITION_RATE },
+    unique: 'kind',
+    typeFilter: ['Solar']
+  },
+  'Entrapped Heat': {
+    title: 'Entrapped Heat',
+    icon: '☀️',
+    rarities: ['Epic'],
+    values: { Epic: 1 },
+    unique: 'kind',
+    typeFilter: ['Solar']
   }
 };
 
@@ -459,7 +548,14 @@ const DUNGEON_CARD_UI: Record<DungeonCardKind, (value: number, typeName: string)
   'Soul Fest': (value, typeName) => `${typeName}'s Soul Harvest soul bonus is ${Math.round(value * 100)}% more effective.`,
   "Reaper's Grace": (value) => `Reaper's Touch takes ${value} less mana to charge up. Only applies in Death's alternate form.`,
   'Mighty Wind': () => 'Gale Tempo now shoots three times as many attacks instead of twice as many.',
-  'Arctic Blizzard': () => 'Chill Lock coats all affected foes with arctic breeze, as if they were out of place!'
+  'Arctic Blizzard': () => 'Chill Lock coats all affected foes with arctic breeze, as if they were out of place!',
+  'Flame Strike': (value) => `Grants "Flame Strike" active skill that lets the die whip out a lash of flame, causing ${Math.round(value * 100)}% of its basic attack to all foes caught by it.`,
+  'Sneaky Smug': () => 'Striking a foe whilst infiltrating also stuns them for 2 turns!',
+  'Fractural Stacking': (value) => `Can apply ${value} additional status stack(s) on the same foe at maximum.`,
+  'Moisturising Melody': (_value, typeName) => `${typeName}'s tunes bring up the hype in town, and continues to keep going in party anthem!`,
+  'Awakened Dominion': (_value, typeName) => `${typeName} no longer loses its effect while next to allies.`,
+  'Gas Giant': (_value, typeName) => `${typeName} causes severe pain and suffering to foes in its Solar Form, inflicting strong ignition every attack!`,
+  'Entrapped Heat': (_value, typeName) => `${typeName} retains the Solar Form for an additional turn.`
 };
 
 function createZeroEffects(): DungeonCardEffects {
@@ -476,20 +572,13 @@ function createZeroEffects(): DungeonCardEffects {
     extraRevives: 0,
     cardOrbitCount: 0,
     cardOrbitDamageRate: 0,
-    growthDeltaOverride: 0,
     acidRainTurns: 0,
     transformDurationBonus: 0,
     rampageSplashRate: 0,
-    batteryAllyManaBonus: 0,
-    galeDurationBonus: 0,
-    temporalAccelerationCount: 0,
-    temporalDilationCount: 0,
     grantedSkills: [],
     skillOverlays: [],
     ignitionRate: 0,
-    undeadHealthRate: 0,
-    soulBonusMultiplier: 1,
-    reaperManaDiscount: 0
+    soulBonusMultiplier: 1
   };
 }
 
@@ -636,6 +725,14 @@ export function registerDungeonCardKills(state: DungeonCardState, kills: number)
   };
 }
 
+export function registerDungeonCardDefeat(state: DungeonCardState, isBoss: boolean): DungeonCardState {
+  if (!isBoss) return registerDungeonCardKills(state, 1);
+  return {
+    ...state,
+    pendingDraws: Math.max(0, Math.floor(state.pendingDraws)) + 1
+  };
+}
+
 export function pickDungeonCard(state: DungeonCardState, card: DungeonCard): DungeonCardState {
   if (!canAddDungeonCard(state, card)) return state;
   return {
@@ -649,6 +746,8 @@ export function pickDungeonCard(state: DungeonCardState, card: DungeonCard): Dun
 export function getDungeonCardEffects(state: DungeonCardState, typeId: string): DungeonCardEffects {
   const effects = createZeroEffects();
   if (!typeId) return effects;
+  let fractureMaxStacks = 1;
+  let reaperManaDiscount = 0;
   const resolved = state.cards.reduce<DungeonCardEffects>((current, card) => {
     if (card.typeId !== typeId) return current;
     const value = getDungeonCardValue(card.kind, card.rarity);
@@ -678,17 +777,19 @@ export function getDungeonCardEffects(state: DungeonCardState, typeId: string): 
         if (!current.grantedSkills.some((granted) => granted.title === skill.title)) current.grantedSkills.push(skill);
       });
     } else if (card.kind === 'Mega Growth') {
-      current.growthDeltaOverride = Math.max(current.growthDeltaOverride, Math.max(0, Math.floor(value)));
+      const modifiers = { growthDelta: Math.max(1, Math.floor(value)) };
+      current.skillOverlays.push({ title: 'Exponential Growth', modifiers });
+      current.skillOverlays.push({ title: 'Corrupted Growth', modifiers });
     } else if (card.kind === 'Acid Rain') {
       current.acidRainTurns = Math.max(current.acidRainTurns, Math.max(0, Math.floor(value)));
     } else if (card.kind === 'Ascendance') {
       current.transformDurationBonus = Math.max(current.transformDurationBonus, Math.max(0, Math.floor(value)));
     } else if (card.kind === 'Rampage') {
       current.rampageSplashRate = Math.max(current.rampageSplashRate, Math.max(0, value));
-    } else if (card.kind === 'Infinite Cycling') current.batteryAllyManaBonus += Math.max(0, Math.floor(value));
-    else if (card.kind === 'Feel The Gale') current.galeDurationBonus += Math.max(0, Math.floor(value));
-    else if (card.kind === "Time's Up") current.temporalAccelerationCount = Math.max(current.temporalAccelerationCount, Math.max(0, Math.floor(value)));
-    else if (card.kind === "Time's Down") current.temporalDilationCount = Math.max(current.temporalDilationCount, Math.max(0, Math.floor(value)));
+    } else if (card.kind === 'Infinite Cycling') current.skillOverlays.push({ title: 'Quick Charge', modifierDelta: { allyManaGain: Math.max(0, Math.floor(value)) } });
+    else if (card.kind === 'Feel The Gale') current.skillOverlays.push({ title: 'Gale Tempo', modifierDelta: { skillDuration: Math.max(0, Math.floor(value)) } });
+    else if (card.kind === "Time's Up") current.skillOverlays.push({ title: 'Temporal Acceleration', modifiers: { pipMatchAllyAttackDelta: Math.max(1, Math.floor(value)) } });
+    else if (card.kind === "Time's Down") current.skillOverlays.push({ title: 'Temporal Dilation', modifiers: { pipMatchFoeAttackDelta: -Math.max(1, Math.floor(value)) } });
     else if (card.kind === 'Triple Strike') {
       const modifiers = { meteorCount: Math.max(1, Math.floor(value)), meteorRandomOrientation: true };
       current.skillOverlays.push({ title: 'Meteor Strike', modifiers, manaNeededCap: 7 });
@@ -698,22 +799,52 @@ export function getDungeonCardEffects(state: DungeonCardState, typeId: string): 
       current.skillOverlays.push({ title: 'Radiant Rally', modifiers: { grantAttacksToAlly: Math.max(0, Math.floor(value)) } });
     } else if (card.kind === 'Modified Electric') {
       current.skillOverlays.push({ title: 'Chain Spark', modifiers: { chainTargets: -1, chainRange: 1, chainDamage: 18 } });
-    } else if (card.kind === 'Undead Fitting') current.undeadHealthRate = Math.max(current.undeadHealthRate, Math.max(0, value));
+    } else if (card.kind === 'Undead Fitting') current.skillOverlays.push({ title: 'Zombie Pandemic', modifiers: { plaguedDieHealth: Math.max(0, Math.min(1, value)) } });
     else if (card.kind === 'Soul Fest') current.soulBonusMultiplier += Math.max(0, value);
-    else if (card.kind === "Reaper's Grace") current.reaperManaDiscount += Math.max(0, Math.floor(value));
+    else if (card.kind === "Reaper's Grace") reaperManaDiscount += Math.max(0, Math.floor(value));
     else if (card.kind === 'Mighty Wind') {
       const modifiers = { projectileCountIncrease: Math.max(1, Math.floor(value)) };
       current.skillOverlays.push({ title: 'Gale Tempo', modifiers, manaNeededCap: 10 });
       current.skillOverlays.push({ title: 'Mighty Wind', modifiers, manaNeededCap: 10 });
     } else if (card.kind === 'Arctic Blizzard') {
       current.skillOverlays.push({ title: 'Chill Lock', modifiers: { hitsAllFoes: true } });
+    } else if (card.kind === 'Flame Strike') {
+      if (!current.grantedSkills.some((skill) => skill.title === DUNGEON_FLAME_STRIKE_SKILL.title)) {
+        current.grantedSkills.push(DUNGEON_FLAME_STRIKE_SKILL);
+      }
+    } else if (card.kind === 'Sneaky Smug') {
+      current.skillOverlays.push({ title: 'Backline Breach', modifiers: { infiltrationFirstHitStatus: 'stun', stunDuration: Math.max(1, Math.floor(value)) } });
+    } else if (card.kind === 'Fractural Stacking') {
+      fractureMaxStacks += Math.max(0, Math.floor(value));
+    } else if (card.kind === 'Moisturising Melody') {
+      current.skillOverlays.push({ title: 'Awakening Melody', modifiers: { reverseLimit: -1, reverseCooldown: 0 } });
+    } else if (card.kind === 'Awakened Dominion') {
+      current.skillOverlays.push({ title: 'Lonely Dominion', modifiers: { checkForAdjacentAllies: false } });
+    } else if (card.kind === 'Gas Giant') {
+      current.skillOverlays.push({
+        title: "Scorchin' Hot",
+        modifiers: {
+          hasSplash: true,
+          splashDamageRate: 1,
+          splashDamageRatesByPip: { '1': 1, '2': 1, '3': 1, '4': 1, '5': 1, '6': 1 },
+          statusEffect: 'ignition',
+          ignitionRate: DUNGEON_SOLAR_IGNITION_RATE,
+          ignitionDuration: DUNGEON_SOLAR_IGNITION_TURNS
+        }
+      });
+      current.skillOverlays.push({ title: 'Heatwave', modifiers: { heatwaveRadius: DUNGEON_SOLAR_HEATWAVE_RADIUS } });
+    } else if (card.kind === 'Entrapped Heat') {
+      current.transformDurationBonus = Math.max(current.transformDurationBonus, Math.max(0, Math.floor(value)));
     }
     return current;
   }, effects);
-  if (resolved.reaperManaDiscount > 0) {
+  if (fractureMaxStacks > 1) {
+    resolved.skillOverlays.push({ title: 'Loose Defence', modifiers: { maxStacks: fractureMaxStacks } });
+  }
+  if (reaperManaDiscount > 0) {
     resolved.skillOverlays.push({
       title: "Reaper's Touch",
-      manaNeededCap: Math.max(1, 12 - resolved.reaperManaDiscount)
+      manaNeededCap: Math.max(1, 12 - reaperManaDiscount)
     });
   }
   return resolved;
@@ -775,21 +906,12 @@ function getDungeonCardSkillDescription(skill: DiceSkillDefinition, effects: Dun
       if (!modified) return undefined;
       return "Attacks chain onto any number of nearby foes on the target's board within 1 tile for {chainDamage} bonus damage.";
     }
-    case 'Zombie Pandemic': {
-      if (effects.undeadHealthRate <= 0) return undefined;
-      return `Turns a defeated enemy into an allied Zombie Die on the tile where it fell with ${Math.round(effects.undeadHealthRate * 100)}% of its maximum HP.`;
-    }
     case 'Soul Harvest': {
       if (effects.soulBonusMultiplier <= 1) return undefined;
       const baseSoulBoost = skill.modifiers?.soulBoostPercent;
       if (typeof baseSoulBoost !== 'number' || !Number.isFinite(baseSoulBoost)) return undefined;
       const soulBoost = formatPercent(baseSoulBoost * effects.soulBonusMultiplier);
       return `Conjures defeated ally souls. {diceDefinitions[Soul].title} gains +${soulBoost} damage and health for each soul conjured.`;
-    }
-    case 'Exponential Growth':
-    case 'Corrupted Growth': {
-      if (effects.growthDeltaOverride <= 0) return undefined;
-      return skill.description.replace('{growthDelta}', String(effects.growthDeltaOverride));
     }
     case 'Heavy Rain': {
       if (effects.acidRainTurns <= 0) return undefined;
@@ -815,39 +937,84 @@ function getDungeonCardSkillDescription(skill: DiceSkillDefinition, effects: Dun
         ` While active, its basic attacks also deal splash damage equal to ${formatPercent(effects.rampageSplashRate)} of the attack.`
       );
     }
-    case 'Quick Charge': {
-      if (effects.batteryAllyManaBonus <= 0) return undefined;
-      return replaceCardDescriptionSuffix(
-        skill.description,
-        / Also grants \+\d+ additional mana to all allies\.$/,
-        ` Also grants +${effects.batteryAllyManaBonus} additional mana to all allies.`
-      );
-    }
     case 'Temporal Acceleration': {
-      if (effects.temporalAccelerationCount <= 0) return undefined;
-      return `Ally dice matching this die's rolled pip count gain +${effects.temporalAccelerationCount} attack count${effects.temporalAccelerationCount === 1 ? '' : 's'} until the next turn.`;
+      const delta = effects.skillOverlays.find((overlay) => overlay.title === 'Temporal Acceleration')?.modifiers?.pipMatchAllyAttackDelta;
+      if (typeof delta !== 'number' || delta <= 0) return undefined;
+      return `Ally dice matching this die's rolled pip count gain +${delta} attack count${delta === 1 ? '' : 's'} until the next turn.`;
     }
     case 'Temporal Dilation': {
-      if (effects.temporalDilationCount <= 0) return undefined;
-      return `Enemy dice matching this die's rolled pip count lose ${effects.temporalDilationCount} attack count${effects.temporalDilationCount === 1 ? '' : 's'} until the next turn.`;
+      const delta = effects.skillOverlays.find((overlay) => overlay.title === 'Temporal Dilation')?.modifiers?.pipMatchFoeAttackDelta;
+      if (typeof delta !== 'number' || delta >= 0) return undefined;
+      return `Enemy dice matching this die's rolled pip count lose ${Math.abs(delta)} attack count${delta === -1 ? '' : 's'} until the next turn.`;
     }
     case 'Gale Tempo': {
       const mightyWind = effects.skillOverlays.some((overlay) => overlay.title === 'Gale Tempo' && (overlay.modifiers?.projectileCountIncrease ?? 0) >= 2);
-      if (!mightyWind && effects.galeDurationBonus <= 0) return undefined;
-      const baseDuration = typeof skill.modifiers?.skillDuration === 'number' && Number.isFinite(skill.modifiers.skillDuration)
+      const extended = effects.skillOverlays.some((overlay) => overlay.title === 'Gale Tempo' && (overlay.modifierDelta?.skillDuration ?? 0) > 0);
+      if (!mightyWind && !extended) return undefined;
+      const duration = typeof skill.modifiers?.skillDuration === 'number' && Number.isFinite(skill.modifiers.skillDuration)
         ? Math.max(1, Math.floor(skill.modifiers.skillDuration))
         : 2;
       const attackCount = mightyWind ? 'three times' : 'twice';
-      return `Shoots ${attackCount} as many attacks for ${baseDuration + effects.galeDurationBonus} turns without spending an attack, then cannot gain mana again until the effect ends.`;
+      return `Shoots ${attackCount} as many attacks for ${duration} turns without spending an attack, then cannot gain mana again until the effect ends.`;
     }
     case "Reaper's Touch": {
-      if (effects.reaperManaDiscount <= 0) return undefined;
-      return `Instantly kills a target. Bosses instead take {bossDamageRate}x Death Dice's attack as damage. This skill costs ${effects.reaperManaDiscount} less mana to charge.`;
+      const manaCap = effects.skillOverlays.find((overlay) => overlay.title === "Reaper's Touch")?.manaNeededCap;
+      if (manaCap === undefined) return undefined;
+      const discount = Math.max(0, 12 - manaCap);
+      return `Instantly kills a target. Bosses instead take {bossDamageRate}x Death Dice's attack as damage. This skill costs ${discount} less mana to charge.`;
     }
     case 'Chill Lock': {
       const modified = effects.skillOverlays.some((overlay) => overlay.title === 'Chill Lock' && overlay.modifiers?.hitsAllFoes === true);
       if (!modified) return undefined;
       return 'Deals {skillDamage} damage to every foe and immediately reduces their current attack count by 1 for {statusDuration} turns.';
+    }
+    case 'Backline Breach': {
+      const overlay = effects.skillOverlays.find((candidate) => candidate.title === 'Backline Breach');
+      const stunTurns = overlay?.modifiers?.stunDuration ?? 0;
+      if (overlay?.modifiers?.infiltrationFirstHitStatus !== 'stun' || stunTurns <= 0) return undefined;
+      return replaceCardDescriptionSuffix(
+        skill.description,
+        / Striking a foe whilst infiltrating also stuns them for \d+ turns?!$/,
+        ` Striking a foe whilst infiltrating also stuns them for ${stunTurns} turn${stunTurns === 1 ? '' : 's'}!`
+      );
+    }
+    case 'Loose Defence': {
+      const maxStacks = effects.skillOverlays.find((overlay) => overlay.title === 'Loose Defence')?.modifiers?.maxStacks;
+      const additionalStacks = typeof maxStacks === 'number' ? maxStacks - 1 : 0;
+      if (additionalStacks <= 0) return undefined;
+      return replaceCardDescriptionSuffix(
+        skill.description,
+        / Can apply \d+ additional status stack\(s\) on the same foe at maximum\.$/,
+        ` Can apply ${additionalStacks} additional status stack(s) on the same foe at maximum.`
+      );
+    }
+    case 'Awakening Melody': {
+      const unlimited = effects.skillOverlays.some((overlay) => overlay.title === 'Awakening Melody' && (overlay.modifiers?.reverseLimit ?? 0) < 0);
+      if (!unlimited) return undefined;
+      return 'Can swap pip counts with any different placed die before combat, without a use limit.';
+    }
+    case 'Lonely Dominion': {
+      const ignoresAllies = effects.skillOverlays.some((overlay) => overlay.title === 'Lonely Dominion' && overlay.modifiers?.checkForAdjacentAllies === false);
+      if (!ignoresAllies) return undefined;
+      return "Basic attacks deal bonus damage equal to {targetMaxHpBonusRate} of the target's max HP, even while adjacent to allies.";
+    }
+    case "Scorchin' Hot": {
+      const gasGiant = effects.skillOverlays.some((overlay) => overlay.title === "Scorchin' Hot" && overlay.modifiers?.ignitionRate !== undefined);
+      if (!gasGiant) return undefined;
+      return `In Solar Form, basic attacks always deal splash damage equal to its basic attack and apply Ignition: ${Math.round(DUNGEON_SOLAR_IGNITION_RATE * 100)}% of maximum HP as damage at the end of each turn for ${DUNGEON_SOLAR_IGNITION_TURNS} turns (75% less effective against bosses).`;
+    }
+    case 'Heatwave': {
+      const expanded = effects.skillOverlays.some((overlay) => overlay.title === 'Heatwave' && (overlay.modifiers?.heatwaveRadius ?? 0) > 1);
+      if (!expanded) return undefined;
+      return 'In Solar Form, basic attacks trigger a heatwave around Solar Dice, dealing 125% of basic damage to foes within 2 tiles (5x5).';
+    }
+    case 'Blazing Sun': {
+      if (effects.transformDurationBonus <= 0) return undefined;
+      return replaceCardDescriptionSuffix(
+        skill.description,
+        / The Solar Form lasts \d+ additional turns?\.$/,
+        ` The Solar Form lasts ${effects.transformDurationBonus} additional turn${effects.transformDurationBonus === 1 ? '' : 's'}.`
+      );
     }
     default: return undefined;
   }
@@ -872,17 +1039,10 @@ function scaleGrantedSkillForClass(skill: DiceSkillDefinition, classLevel: numbe
 // damage time, so persisted per-instance definitions (revives, souls, carryover) cannot apply it twice.
 export function applyDungeonCardStats(definition: DiceDefinition, effects: DungeonCardEffects, classLevel = 1): DiceDefinition {
   const hasDescriptionEffect = effects.ignitionRate > 0
-    || effects.undeadHealthRate > 0
     || effects.soulBonusMultiplier > 1
-    || effects.reaperManaDiscount > 0
-    || effects.growthDeltaOverride > 0
     || effects.acidRainTurns > 0
     || effects.transformDurationBonus > 0
-    || effects.rampageSplashRate > 0
-    || effects.batteryAllyManaBonus > 0
-    || effects.galeDurationBonus > 0
-    || effects.temporalAccelerationCount > 0
-    || effects.temporalDilationCount > 0;
+    || effects.rampageSplashRate > 0;
   if (effects.healthBonusRate <= 0 && effects.rangeBonus <= 0 && effects.grantedSkills.length === 0 && effects.skillOverlays.length === 0 && !hasDescriptionEffect) return definition;
   let skills = effects.skillOverlays.length > 0
     ? definition.skills.map((skill) => {
@@ -895,10 +1055,21 @@ export function applyDungeonCardStats(definition: DiceDefinition, effects: Dunge
         const manaNeeded = overlay.manaNeededCap !== undefined
           ? Math.min(relativeMana ?? 1, overlay.manaNeededCap)
           : relativeMana;
+        let modifiers = current.modifiers;
+        if (overlay.modifiers) modifiers = { ...(modifiers ?? {}), ...overlay.modifiers };
+        if (overlay.modifierDelta) {
+          const next = { ...(modifiers ?? {}) } as Record<string, unknown>;
+          for (const [key, delta] of Object.entries(overlay.modifierDelta)) {
+            if (typeof delta !== 'number' || !Number.isFinite(delta)) continue;
+            const currentValue = next[key];
+            next[key] = (typeof currentValue === 'number' ? currentValue : 0) + delta;
+          }
+          modifiers = next as DiceSkillModifier;
+        }
         return {
           ...current,
           ...(manaNeeded !== undefined ? { manaNeeded } : {}),
-          ...(overlay.modifiers ? { modifiers: { ...(current.modifiers ?? {}), ...overlay.modifiers } } : {})
+          ...(modifiers !== current.modifiers ? { modifiers } : {})
         };
       }, skill);
     })

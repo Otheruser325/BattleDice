@@ -1,6 +1,11 @@
 import type { DiceRarity } from '../types/game';
 import { normalizeDiceCardCarryover, type DiceCard } from './DiceCards';
 import { normalizeDungeonCardState, type DungeonCardState } from './DungeonCards';
+import { CLASSIC_GAMEMODE } from './gamemodes/Classic';
+import { COMBANITY_GAMEMODE } from './gamemodes/Combanity';
+import { DICECARD_GAMEMODE, isDiceCardGamemode } from './gamemodes/DiceCard';
+import { DUALITY_GAMEMODE, isDualityCopy, isDualityGamemode } from './gamemodes/Duality';
+import { NECROMANCY_GAMEMODE, isNecromancyGamemode, isNecromancyInstance } from './gamemodes/Necromancy';
 
 const DUNGEON_BOARD_CELLS = 25;
 export const DUNGEON_MAX_WAVES = 50;
@@ -10,9 +15,10 @@ export type DungeonBossMinionType = 'Imp' | 'Wizard';
 export const DUNGEON_MINI_BOSSES = ['Imp', 'Wizard'] as const satisfies readonly DungeonBossMinionType[];
 export const DUNGEON_REWARD_WAVES = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50] as const;
 
-export const DUNGEON_FIRST_EVENT_KEY = '2026-11-03';
+export const DUNGEON_FIRST_EVENT_KEY = '2026-11-10';
 export type DungeonModifier = 'Classic' | 'Combanity' | 'DiceCard' | 'Duality' | 'Necromancy';
-export const DUNGEON_MODIFIERS: readonly DungeonModifier[] = ['Classic', 'Combanity', 'DiceCard', 'Duality', 'Necromancy'];
+export const DUNGEON_MODIFIERS: readonly DungeonModifier[] = [CLASSIC_GAMEMODE, COMBANITY_GAMEMODE, DICECARD_GAMEMODE, DUALITY_GAMEMODE, NECROMANCY_GAMEMODE];
+export const DUNGEON_WEEKEND_MODIFIERS: readonly DungeonModifier[] = DUNGEON_MODIFIERS.filter((modifier) => modifier !== CLASSIC_GAMEMODE);
 
 export type DungeonBossType = (typeof DUNGEON_BOSSES)[number];
 export type DungeonBossRole = 'mini' | 'major';
@@ -33,6 +39,7 @@ const DUNGEON_CARRYOVER_PICKS_CAP = 9_999;
 const DUNGEON_CARRYOVER_TRANSFORM_CAP = 31;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const DUNGEON_FIRST_EVENT_MS = Date.parse(`${DUNGEON_FIRST_EVENT_KEY}T00:00:00.000Z`);
 
 export interface DungeonEventWindow {
   active: boolean;
@@ -41,6 +48,7 @@ export interface DungeonEventWindow {
   endsAt: number | null;
   nextStartsAt: number;
   label: string;
+  cycle: number;
 }
 
 export interface DungeonEventOverride {
@@ -83,7 +91,7 @@ export interface DungeonCarryoverStatuses {
   ignition?: { stacks: Array<{ rate: number; turns: number; sourceInstanceId?: string; sourceOwnerId?: 'player' | 'enemy'; sourceTypeId?: string }> };
   slow?: { delta: number; turns: number; stacks?: Array<{ delta: number; turns: number }> };
   time?: Array<{ effect: 'acceleration' | 'dilation'; turns: number; sourceInstanceId: string }>;
-  fracture?: { rate: number; turns: number };
+  fracture?: { rate: number; turns: number; stacks?: number };
   stun?: number;
   hibernation?: number;
   disorientation?: number;
@@ -163,6 +171,7 @@ export interface DungeonRunSave {
   carryover: DungeonCarryover | null;
   config: DungeonConfigSnapshot;
   loadout?: DungeonLoadoutEntry[];
+  sessionSeed?: string;
   savedAt: number;
 }
 
@@ -208,36 +217,61 @@ function eventDateKey(timestamp: number): string {
   return new Date(timestamp).toISOString().slice(0, 10);
 }
 
+// Dungeon cycles start on the Tuesday/Saturday event openings. Keeping the index anchored to the UTC launch
+// date gives every client the same cycle and lets dev tools preview the real reward/modifier date.
+function getDungeonCycleStart(cycle: number): number {
+  const safeCycle = Number.isFinite(cycle) ? Math.max(0, Math.floor(cycle)) : 0;
+  const weekOffset = Math.floor(safeCycle / 2) * 7 + (safeCycle % 2) * 4;
+  return DUNGEON_FIRST_EVENT_MS + weekOffset * DAY_MS;
+}
+
+function getDungeonCycleForStart(timestamp: number): number {
+  const dayOffset = Math.max(0, Math.round((timestamp - DUNGEON_FIRST_EVENT_MS) / DAY_MS));
+  return Math.floor(dayOffset / 7) * 2 + (dayOffset % 7 >= 4 ? 1 : 0);
+}
+
+function nextDungeonCycleStart(timestamp: number): number {
+  const dayStart = Math.floor(timestamp / DAY_MS) * DAY_MS;
+  for (let offset = 0; offset < 8; offset += 1) {
+    const candidate = dayStart + offset * DAY_MS;
+    if (candidate < DUNGEON_FIRST_EVENT_MS) continue;
+    const weekday = new Date(candidate).getUTCDay();
+    if (weekday === 2 || weekday === 6) return candidate;
+  }
+  return DUNGEON_FIRST_EVENT_MS;
+}
+
 export function getDungeonEventWindow(now = new Date(), override: DungeonEventOverride = {}): DungeonEventWindow {
   const nowMs = now.getTime();
   const todayStart = Math.floor(nowMs / DAY_MS) * DAY_MS;
   if (override.forceActive === true) {
     const rawCycle = Number(override.cycle);
     const cycle = Number.isFinite(rawCycle) ? Math.max(0, Math.floor(rawCycle)) : 0;
+    const startsAt = getDungeonCycleStart(cycle);
     return {
       active: true,
-      eventKey: cycle === 0 ? DUNGEON_FIRST_EVENT_KEY : `${DUNGEON_FIRST_EVENT_KEY}:dev:${cycle}`,
-      startsAt: todayStart,
+      eventKey: eventDateKey(startsAt),
+      startsAt,
       endsAt: null,
-      nextStartsAt: todayStart + DAY_MS,
-      label: 'DEV EVENT'
+      nextStartsAt: getDungeonCycleStart(cycle + 1),
+      label: 'DEV EVENT',
+      cycle
     };
   }
   const weekday = new Date(todayStart).getUTCDay();
-  const activeStart = weekday === 2 || weekday === 6
+  const candidateStart = weekday === 2 || weekday === 6
     ? todayStart
     : weekday === 3 || weekday === 0
     ? todayStart - DAY_MS
     : null;
+  const activeStart = candidateStart !== null && candidateStart >= DUNGEON_FIRST_EVENT_MS
+    ? candidateStart
+    : null;
   const active = activeStart !== null && nowMs < activeStart + 2 * DAY_MS;
-  const nextWeekdayStart = (targetWeekday: number): number => {
-    const offset = (targetWeekday - weekday + 7) % 7 || 7;
-    return todayStart + offset * DAY_MS;
-  };
-  const activeStartWeekday = activeStart === null ? null : new Date(activeStart).getUTCDay();
+  const cycle = getDungeonCycleForStart(activeStart ?? nextDungeonCycleStart(nowMs));
   const nextStartsAt = active && activeStart !== null
-    ? activeStart + (activeStartWeekday === 2 ? 4 : 3) * DAY_MS
-    : Math.min(nextWeekdayStart(2), nextWeekdayStart(6));
+    ? getDungeonCycleStart(cycle + 1)
+    : nextDungeonCycleStart(nowMs);
 
   return {
     active,
@@ -245,7 +279,8 @@ export function getDungeonEventWindow(now = new Date(), override: DungeonEventOv
     startsAt: activeStart,
     endsAt: activeStart === null ? null : activeStart + 2 * DAY_MS,
     nextStartsAt,
-    label: activeStart !== null && new Date(activeStart).getUTCDay() === 6 ? 'SAT–SUN' : 'TUE–WED'
+    label: activeStart !== null && new Date(activeStart).getUTCDay() === 6 ? 'SAT–SUN' : 'TUE–WED',
+    cycle
   };
 }
 
@@ -424,8 +459,13 @@ function normalizeDungeonStatuses(value: unknown): DungeonCarryoverStatuses {
   const fracture = isDungeonRecord(value.fracture) ? value.fracture : undefined;
   const fractureRate = normalizeDungeonNumber(fracture?.rate);
   const fractureTurns = normalizeDungeonPositiveInteger(fracture?.turns, DUNGEON_CARRYOVER_TURNS_CAP);
+  const fractureStacks = normalizeDungeonPositiveInteger(fracture?.stacks, DUNGEON_CARRYOVER_STACK_CAP);
   if (fractureRate !== undefined && fractureRate > 0 && fractureTurns !== undefined) {
-    statuses.fracture = { rate: Math.min(10, fractureRate), turns: fractureTurns };
+    statuses.fracture = {
+      rate: Math.min(10, fractureRate),
+      turns: fractureTurns,
+      ...(fractureStacks !== undefined ? { stacks: fractureStacks } : {})
+    };
   }
 
   const stun = normalizeDungeonPositiveInteger(value.stun, DUNGEON_CARRYOVER_TURNS_CAP);
@@ -626,13 +666,13 @@ export function resolveDungeonCarryoverInstanceIds(
       if (!saved.typeId || saved.typeId === initial.typeId) allowed.add(saved.instanceId);
       return;
     }
-    if (modifier === 'Duality' && saved.instanceId.endsWith(':dual')) {
+    if (isDualityGamemode(modifier) && isDualityCopy(saved.instanceId)) {
       const parentId = saved.instanceId.slice(0, -5);
       const parent = initialById.get(parentId);
       if (parent && (!saved.typeId || saved.typeId === parent.typeId)) allowed.add(saved.instanceId);
       return;
     }
-    if (modifier === 'Necromancy' && saved.instanceId.includes('-necro-')) {
+    if (isNecromancyGamemode(modifier) && isNecromancyInstance(saved.instanceId)) {
       allowed.add(saved.instanceId);
     }
   });
@@ -660,29 +700,53 @@ function hashValue(input: string): number {
   return hash >>> 0;
 }
 
+export function normalizeDungeonSessionSeed(sessionSeed?: string): string {
+  return typeof sessionSeed === 'string' ? sessionSeed.trim() : '';
+}
+
+export function ensureDungeonSessionSeed(sessionSeed: string | undefined, createSeed: () => string): string {
+  return normalizeDungeonSessionSeed(sessionSeed) || normalizeDungeonSessionSeed(createSeed());
+}
+
+export function resolveDungeonEncounterSeed(eventKey: string, sessionSeed?: string): string {
+  const seed = normalizeDungeonSessionSeed(sessionSeed);
+  return seed ? `${eventKey}:${seed}` : eventKey;
+}
+
 // The legacy Dice Card random mode runs its own card draft, so Dungeon Cards stand down there. Classic is the
 // no-modifier Random Mode roll and every other modifier leaves the dungeon-native draft active.
 export function isLegacyDiceCardMode(modifier: DungeonModifier): boolean {
-  return modifier === 'DiceCard';
+  return isDiceCardGamemode(modifier);
 }
 
 export function canUseDungeonCards(modifier: DungeonModifier): boolean {
   return !isLegacyDiceCardMode(modifier);
 }
 
-export function getDungeonModifier(eventKey: string): DungeonModifier {
-  if (!eventKey || eventKey <= DUNGEON_FIRST_EVENT_KEY) return 'Classic';
-  const index = hashValue(`${eventKey}:dungeon-modifier:v1`) % DUNGEON_MODIFIERS.length;
-  return DUNGEON_MODIFIERS[index] ?? 'Classic';
+function getDungeonEventUtcDay(eventKey: string): number | null {
+  const dateKey = eventKey.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
+  const time = Date.parse(`${dateKey}T00:00:00Z`);
+  if (!Number.isFinite(time)) return null;
+  return new Date(time).getUTCDay();
 }
 
-function bossForWave(eventKey: string, wave: number): DungeonBossType {
-  const index = hashValue(`${eventKey}:dungeon-boss:${wave}`) % DUNGEON_BOSSES.length;
+// Weekday events use Classic plus the dungeon-native card draft; only weekend events roll a Random Mode modifier.
+export function getDungeonModifier(eventKey: string): DungeonModifier {
+  if (!eventKey || eventKey < DUNGEON_FIRST_EVENT_KEY) return CLASSIC_GAMEMODE;
+  const day = getDungeonEventUtcDay(eventKey);
+  if (day !== 0 && day !== 6) return CLASSIC_GAMEMODE;
+  const index = hashValue(`${eventKey}:dungeon-weekend-modifier:v1`) % DUNGEON_WEEKEND_MODIFIERS.length;
+  return DUNGEON_WEEKEND_MODIFIERS[index] ?? DUNGEON_WEEKEND_MODIFIERS[0] ?? COMBANITY_GAMEMODE;
+}
+
+function bossForWave(seed: string, wave: number): DungeonBossType {
+  const index = hashValue(`${seed}:dungeon-boss:${wave}`) % DUNGEON_BOSSES.length;
   return DUNGEON_BOSSES[index] ?? 'Magician';
 }
 
-function miniBossForWave(eventKey: string, wave: number): DungeonBossMinionType {
-  const index = hashValue(`${eventKey}:dungeon-mini-boss:${wave}:v1`) % DUNGEON_MINI_BOSSES.length;
+function miniBossForWave(seed: string, wave: number): DungeonBossMinionType {
+  const index = hashValue(`${seed}:dungeon-mini-boss:${wave}:v1`) % DUNGEON_MINI_BOSSES.length;
   return DUNGEON_MINI_BOSSES[index] ?? 'Imp';
 }
 
@@ -709,8 +773,9 @@ function getDungeonNormalEnemyClasses(wave: number): number[] {
   ];
 }
 
-export function getDungeonWaveSpec(wave: number, eventKey: string): DungeonWaveSpec {
+export function getDungeonWaveSpec(wave: number, eventKey: string, sessionSeed?: string): DungeonWaveSpec {
   const boundedWave = Math.max(1, Math.min(DUNGEON_MAX_WAVES, Math.floor(wave)));
+  const encounterSeed = resolveDungeonEncounterSeed(eventKey, sessionSeed);
   if (boundedWave % 10 === 0) {
     const tier = boundedWave / 10;
     const bossLevel = Math.floor(boundedWave / 2);
@@ -718,7 +783,7 @@ export function getDungeonWaveSpec(wave: number, eventKey: string): DungeonWaveS
     const minionClass = boundedWave >= 30 ? DUNGEON_MAX_CLASS_LEVEL : Math.min(DUNGEON_MAX_CLASS_LEVEL, 8 + tier);
     return {
       wave: boundedWave,
-      boss: bossForWave(eventKey, boundedWave),
+      boss: bossForWave(encounterSeed, boundedWave),
       bossLevel,
       bossRole: 'major',
       bossFootprint: 3,
@@ -730,7 +795,7 @@ export function getDungeonWaveSpec(wave: number, eventKey: string): DungeonWaveS
   }
 
   if (boundedWave % 10 === 5) {
-    const miniBossType = miniBossForWave(eventKey, boundedWave);
+    const miniBossType = miniBossForWave(encounterSeed, boundedWave);
     const bossLevel = boundedWave;
     const normalClasses = getDungeonNormalEnemyClasses(boundedWave);
     const recruitBonus = Math.ceil(boundedWave / 10);
@@ -881,8 +946,8 @@ export function canGrantDungeonCopyAmount(amount: number, remaining: number, own
 export const DUNGEON_ENEMY_DUPLICATE_START_WAVE = 20;
 export const DUNGEON_ENEMY_DUPLICATE_COPY_CAP = 3;
 
-// Dungeon waves are event-seeded: enemy loadouts and card drafts must replay identically after a refresh,
-// otherwise reloading a saved run rerolls the encounter.
+// Dungeon waves are run-seeded: the persisted session seed keeps enemy loadouts, bosses, placements, and pips
+// stable after a refresh while making each new run different. Card drafts remain event-seeded.
 export function createDungeonSeededRng(seed: string): () => number {
   let state = hashValue(`${seed}:v1`) || 0x9e3779b9;
   return () => {
@@ -896,6 +961,7 @@ export function createDungeonSeededRng(seed: string): () => number {
 
 export interface DungeonEnemyLoadoutInput {
   eventKey: string;
+  sessionSeed?: string;
   wave: number;
   count: number;
   poolTypeIds: readonly string[];
@@ -919,7 +985,8 @@ export function pickDungeonEnemyTypeIds(input: DungeonEnemyLoadoutInput): string
   const pool = [...new Set(input.poolTypeIds.filter((typeId) =>
     typeof typeId === 'string' && typeId.length > 0 && !reserved.has(typeId)
   ))].sort();
-  const rng = createDungeonSeededRng(`${input.eventKey}:dungeon-enemy-loadout:${boundedWave}:v1`);
+  const enemySeed = resolveDungeonEncounterSeed(input.eventKey, input.sessionSeed);
+  const rng = createDungeonSeededRng(`${enemySeed}:dungeon-enemy-loadout:${boundedWave}:v1`);
   const selected: string[] = [];
   const leaderTypeId = bossTypeId ?? miniBossTypeId;
   if (leaderTypeId) selected.push(leaderTypeId);

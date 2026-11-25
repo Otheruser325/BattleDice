@@ -2,6 +2,9 @@ import type { DiceCatalog } from './catalog.js';
 import { buildCombatDefinition, getClassMultiplier } from './progression.js';
 import { diceCatalog } from './catalog.js';
 import { getDiceCardFireSupportBonus, getDiceCardFountainRate, getDiceCardGiantHunterBonus, getDiceCardManaPotionGain, getDiceCardOffenseMultiplier, getDiceCardReduction, isBelowLegendaryRarity, resolveDiceCardMaxHealth } from './dice-cards.js';
+import { CombanityReplacementTracker, getCombanityCombo, isCombanityGamemode, isCombanitySummonDie, selectCombanityDice } from './gamemodes/Combanity.js';
+import { isDualityGamemode } from './gamemodes/Duality.js';
+import { isNecromancyGamemode } from './gamemodes/Necromancy.js';
 import type {
   BattlePosition,
   ClientBattleState,
@@ -26,6 +29,42 @@ const MAX_DICE_PER_SIDE = 25;
 const BASE_CRITICAL_CHANCE = 0.05;
 const CHAIN_NO_TARGET_CAP = -1;
 const combatRuntime = new WeakMap<CombatState, { catalog: DiceCatalog; rules: MatchRules }>();
+const combanityRuntime = new WeakMap<CombatState, { trackers: Record<OwnerId, CombanityReplacementTracker> }>();
+
+function getCombanityTracker(state: CombatState, ownerId: OwnerId): CombanityReplacementTracker | undefined {
+  return combanityRuntime.get(state)?.trackers[ownerId];
+}
+
+function initializeCombanityRuntime(state: CombatState, rules: MatchRules): void {
+  if (!rules.randomMode || !isCombanityGamemode(rules.randomModifier)) return;
+  const trackers = {
+    player: new CombanityReplacementTracker([], []),
+    enemy: new CombanityReplacementTracker([], [])
+  };
+  for (const ownerId of ['player', 'enemy'] as OwnerId[]) {
+    const loadoutIds = state.dice
+      .filter((die) => die.ownerId === ownerId && !isCombanitySummonDie(die))
+      .map((die) => die.instanceId);
+    const defeatedLoadoutIds = state.dice
+      .filter((die) => die.ownerId === ownerId && !isCombanitySummonDie(die) && die.isDestroyed)
+      .map((die) => die.instanceId);
+    trackers[ownerId] = new CombanityReplacementTracker(loadoutIds, defeatedLoadoutIds);
+  }
+  combanityRuntime.set(state, { trackers });
+}
+
+function syncCombanityRuntime(state: CombatState): void {
+  const runtime = combanityRuntime.get(state);
+  if (!runtime) return;
+  for (const ownerId of ['player', 'enemy'] as OwnerId[]) {
+    state.dice
+      .filter((die) => die.ownerId === ownerId && !isCombanitySummonDie(die))
+      .forEach((die) => {
+        if (die.isDestroyed) runtime.trackers[ownerId].recordLoadoutDefeat(die.instanceId);
+        else runtime.trackers[ownerId].recordLoadoutRevive(die.instanceId);
+      });
+  }
+}
 
 type RandomSource = () => number;
 
@@ -348,45 +387,6 @@ function isWithinFootprintRadius(
   return false;
 }
 
-function footprintRowDistance(
-  state: CombatState,
-  definitions: Map<string, DiceDefinition>,
-  first: CombatDie,
-  second: CombatDie
-): number {
-  if (!first.gridPosition || !second.gridPosition) return Number.POSITIVE_INFINITY;
-  const firstCells = cellsFor(first, effectiveDefinition(state, definitions, first));
-  const secondCells = cellsFor(second, effectiveDefinition(state, definitions, second));
-  let best = Number.POSITIVE_INFINITY;
-  for (const firstCell of firstCells) {
-    for (const secondCell of secondCells) {
-      best = Math.min(best, Math.abs(firstCell.row - secondCell.row));
-    }
-  }
-  return best;
-}
-
-function closestFootprintOffsets(
-  state: CombatState,
-  definitions: Map<string, DiceDefinition>,
-  first: CombatDie,
-  second: CombatDie
-): { rowOffset: number; colOffset: number; distance: number } {
-  if (!first.gridPosition || !second.gridPosition) return { rowOffset: 0, colOffset: 0, distance: Number.POSITIVE_INFINITY };
-  let best = { rowOffset: 0, colOffset: 0, distance: Number.POSITIVE_INFINITY };
-  for (const firstCell of cellsFor(first, effectiveDefinition(state, definitions, first))) {
-    for (const secondCell of cellsFor(second, effectiveDefinition(state, definitions, second))) {
-      const rowOffset = secondCell.row - firstCell.row;
-      const colOffset = secondCell.col - firstCell.col;
-      const distance = Math.max(Math.abs(rowOffset), Math.abs(colOffset));
-      const betterTieBreak = distance === best.distance
-        && Math.abs(rowOffset) + Math.abs(colOffset) < Math.abs(best.rowOffset) + Math.abs(best.colOffset);
-      if (distance < best.distance || betterTieBreak) best = { rowOffset, colOffset, distance };
-    }
-  }
-  return best;
-}
-
 function selectGrantRecipient(
   state: CombatState,
   definitions: Map<string, DiceDefinition>,
@@ -466,12 +466,30 @@ function skillOfType(definition: DiceDefinition, type: DiceSkillDefinition['type
   return definition.skills.find((skill) => skill.type === type);
 }
 
-function activeSkills(definition: DiceDefinition, classLevel: number): DiceSkillDefinition[] {
-  return definition.skills.filter((skill) => (
+interface ActiveSkillSlot {
+  skill: DiceSkillDefinition;
+  index: number;
+}
+
+function activeSkills(definition: DiceDefinition, classLevel: number): ActiveSkillSlot[] {
+  // Keep authored indexes stable: blocking or unlocking one active must not re-key another slot's mana.
+  return definition.skills.flatMap((skill, index) => (
     skill.type === 'Active'
     && (skill.manaNeeded ?? 0) > 0
     && skillUnlocked(skill, classLevel)
+      ? [{ skill, index }]
+      : []
   ));
+}
+
+function availableActiveSkills(
+  state: CombatState,
+  definitions: Map<string, DiceDefinition>,
+  die: CombatDie,
+  definition: DiceDefinition
+): ActiveSkillSlot[] {
+  return activeSkills(definition, die.classLevel)
+    .filter(({ skill }) => !skillBlockedByAdjacency(state, definitions, die, skill.modifiers));
 }
 
 function activeManaKey(skill: DiceSkillDefinition, index: number): string {
@@ -677,6 +695,42 @@ function boardSideOf(die: CombatDie): OwnerId {
   return die.mana['infiltrated'] === 1 ? otherOwner(die.ownerId) : die.ownerId;
 }
 
+function connectedBoardColumn(boardSide: OwnerId, col: number): number {
+  return (boardSide === 'enemy' ? GRID_SIZE : 0) + col;
+}
+
+function closestConnectedFootprintOffsets(
+  state: CombatState,
+  definitions: Map<string, DiceDefinition>,
+  first: CombatDie,
+  second: CombatDie
+): { rowOffset: number; colOffset: number; distance: number } {
+  if (!first.gridPosition || !second.gridPosition) return { rowOffset: 0, colOffset: 0, distance: Number.POSITIVE_INFINITY };
+  const firstColumnOffset = connectedBoardColumn(boardSideOf(first), 0);
+  const secondColumnOffset = connectedBoardColumn(boardSideOf(second), 0);
+  let best = { rowOffset: 0, colOffset: 0, distance: Number.POSITIVE_INFINITY };
+  for (const firstCell of cellsFor(first, effectiveDefinition(state, definitions, first))) {
+    for (const secondCell of cellsFor(second, effectiveDefinition(state, definitions, second))) {
+      const rowOffset = secondCell.row - firstCell.row;
+      const colOffset = secondColumnOffset + secondCell.col - (firstColumnOffset + firstCell.col);
+      const distance = Math.max(Math.abs(rowOffset), Math.abs(colOffset));
+      const betterTieBreak = distance === best.distance
+        && Math.abs(rowOffset) + Math.abs(colOffset) < Math.abs(best.rowOffset) + Math.abs(best.colOffset);
+      if (distance < best.distance || betterTieBreak) best = { rowOffset, colOffset, distance };
+    }
+  }
+  return best;
+}
+
+function connectedFootprintDistance(
+  state: CombatState,
+  definitions: Map<string, DiceDefinition>,
+  first: CombatDie,
+  second: CombatDie
+): number {
+  return closestConnectedFootprintOffsets(state, definitions, first, second).distance;
+}
+
 function cellsFor(die: CombatDie, definition: DiceDefinition, position = die.gridPosition): BattlePosition[] {
   if (!position) return [];
   const footprint = footprintFor(definition);
@@ -795,15 +849,21 @@ function attackDistanceBetween(
   return Math.max(1, footprintChebyshevDistance(state, definitions, attacker, target));
 }
 
-function heatwaveDistance(
+function heatwaveRadiusFor(modifiers: SkillModifiers | undefined): number {
+  return Math.max(1, Math.floor(numberMod(modifiers, 'heatwaveRadius') ?? 1));
+}
+
+function heatwaveTargetsFor(
   state: CombatState,
   definitions: Map<string, DiceDefinition>,
-  source: CombatDie,
-  target: CombatDie
-): number {
-  return boardSideOf(source) === boardSideOf(target)
-    ? footprintChebyshevDistance(state, definitions, source, target)
-    : distanceBetween(source, target, definitions, state);
+  caster: CombatDie,
+  modifiers: SkillModifiers | undefined
+): CombatDie[] {
+  if (!caster.gridPosition) return [];
+  const radius = heatwaveRadiusFor(modifiers);
+  return boardDice(state, otherOwner(caster.ownerId)).filter((die) => (
+    connectedFootprintDistance(state, definitions, caster, die) <= radius
+  ));
 }
 
 function selectNearestFoeIgnoringRange(
@@ -846,14 +906,24 @@ function pickRandom<T>(items: T[], random: RandomSource): T | undefined {
   return items[Math.floor(random() * items.length)];
 }
 
-function plusPatternTiles(origin: BattlePosition): BattlePosition[] {
+function plusPatternTiles(origin: BattlePosition, originBoardSide: OwnerId): Array<BattlePosition & { boardSide: OwnerId }> {
+  const originColumn = connectedBoardColumn(originBoardSide, origin.col);
   return [
-    origin,
-    { row: origin.row - 1, col: origin.col },
-    { row: origin.row + 1, col: origin.col },
-    { row: origin.row, col: origin.col - 1 },
-    { row: origin.row, col: origin.col + 1 }
-  ].filter((tile) => tile.row >= 0 && tile.row < GRID_SIZE && tile.col >= 0 && tile.col < GRID_SIZE);
+    { row: origin.row, col: originColumn },
+    { row: origin.row - 1, col: originColumn },
+    { row: origin.row + 1, col: originColumn },
+    { row: origin.row, col: originColumn - 1 },
+    { row: origin.row, col: originColumn + 1 }
+  ]
+    .filter((tile) => tile.row >= 0 && tile.row < GRID_SIZE && tile.col >= 0 && tile.col < GRID_SIZE * 2)
+    .map((tile) => {
+      const boardSide: OwnerId = tile.col < GRID_SIZE ? 'player' : 'enemy';
+      return {
+        boardSide,
+        row: tile.row,
+        col: tile.col - (boardSide === 'enemy' ? GRID_SIZE : 0)
+      };
+    });
 }
 
 function sortedByMode(
@@ -959,14 +1029,13 @@ function selectChainJumpTarget(
     numberMod(modifiers, 'chainRange')
     ?? (Number.isFinite(definition.range) ? definition.range : 1)
   ));
-  const boardSide = boardSideOf(primaryTarget);
   const candidates = boardDice(state, primaryTarget.ownerId)
     .filter((die) => (
       die.instanceId !== primaryTarget.instanceId
+      && die.ownerId !== attacker.ownerId
       && !excluded.has(die.instanceId)
-      && boardSideOf(die) === boardSide
     ))
-    .map((die) => ({ die, ...closestFootprintOffsets(state, definitions, primaryTarget, die) }))
+    .map((die) => ({ die, ...closestConnectedFootprintOffsets(state, definitions, primaryTarget, die) }))
     .filter(({ distance }) => distance <= chainRange);
   if (candidates.length === 0) return undefined;
   const rowCandidates = candidates.filter(({ rowOffset }) => rowOffset === 0);
@@ -1193,7 +1262,7 @@ export function createCombatSetup(
     pools: [],
     diceCards: { player: [], enemy: [] }
   };
-  if (rules.randomMode && rules.randomModifier === 'Duality') {
+  if (rules.randomMode && isDualityGamemode(rules.randomModifier)) {
     for (const die of [...state.dice]) {
       const copy: CombatDie = {
         ...die,
@@ -1206,6 +1275,7 @@ export function createCombatSetup(
       if (definition) definitions.set(copy.instanceId, definition);
     }
   }
+  initializeCombanityRuntime(state, rules);
   return { state, definitions };
 }
 
@@ -1424,24 +1494,63 @@ function damageMultiplier(
   return Math.max(1, multiplier);
 }
 
+function hasAdjacentDiceOnBoardSide(
+  state: CombatState,
+  definitions: Map<string, DiceDefinition>,
+  attacker: CombatDie,
+  ownerId: OwnerId
+): boolean {
+  const boardSide = boardSideOf(attacker);
+  return boardDice(state, ownerId).some((die) => (
+    die.instanceId !== attacker.instanceId
+    && boardSideOf(die) === boardSide
+    && footprintChebyshevDistance(state, definitions, attacker, die) <= 1
+  ));
+}
+
+function skillBlockedByAdjacency(
+  state: CombatState,
+  definitions: Map<string, DiceDefinition>,
+  die: CombatDie,
+  modifiers: SkillModifiers | undefined
+): boolean {
+  const checksAllies = booleanMod(modifiers, 'checkForAdjacentAllies');
+  const checksFoes = booleanMod(modifiers, 'checkForAdjacentFoes');
+  if (!checksAllies && !checksFoes) return false;
+  return (checksAllies && hasAdjacentDiceOnBoardSide(state, definitions, die, die.ownerId))
+    || (checksFoes && hasAdjacentDiceOnBoardSide(state, definitions, die, otherOwner(die.ownerId)));
+}
+
+function eligibleMaxHpBonusRate(
+  state: CombatState,
+  definitions: Map<string, DiceDefinition>,
+  attacker: CombatDie,
+  definition: DiceDefinition
+): number {
+  let rate = 0;
+  for (const modifiers of allModifiers(definition)) {
+    const candidate = numberMod(modifiers, 'targetMaxHpBonusRate');
+    if (candidate === undefined || candidate <= 0) continue;
+    if (skillBlockedByAdjacency(state, definitions, attacker, modifiers)) continue;
+    rate = Math.max(rate, candidate);
+  }
+  return rate;
+}
+
 function targetCurrentHealthBonus(state: CombatState, definitions: Map<string, DiceDefinition>, attacker: CombatDie, target: CombatDie): number {
   const definition = effectiveDefinition(state, definitions, attacker);
   const rate = maxModifier(definition, 'targetCurrentHpBonusRate');
-  const maxRate = maxModifier(definition, 'targetMaxHpBonusRate');
-  if (rate <= 0 && maxRate <= 0) return 0;
-  const adjacentAllies = boardDice(state, attacker.ownerId).some((die) => (
-    die.instanceId !== attacker.instanceId
-    && distanceBetween(attacker, die, definitions, state) <= 1
-  ));
-  if (maxRate > 0 && adjacentAllies) return 0;
+  if (rate <= 0) return 0;
   const bossMitigation = effectiveDefinition(state, definitions, target).isBoss === true ? 0.25 : 1;
-  const currentHealth = rate > 0
-    ? Math.max(0, Math.floor(target.currentHealth * rate * bossMitigation))
-    : 0;
-  const maxHealth = maxRate > 0
-    ? Math.max(1, Math.floor(target.maxHealth * maxRate * bossMitigation))
-    : 0;
-  return currentHealth + maxHealth;
+  return Math.max(0, Math.floor(target.currentHealth * rate * bossMitigation));
+}
+
+function targetMaxHealthBonus(state: CombatState, definitions: Map<string, DiceDefinition>, attacker: CombatDie, target: CombatDie): number {
+  const definition = effectiveDefinition(state, definitions, attacker);
+  const rate = eligibleMaxHpBonusRate(state, definitions, attacker, definition);
+  if (rate <= 0) return 0;
+  const bossMitigation = effectiveDefinition(state, definitions, target).isBoss === true ? 0.25 : 1;
+  return Math.max(1, Math.floor(target.maxHealth * rate * bossMitigation));
 }
 
 function applySkillDamageModifiers(
@@ -1466,9 +1575,36 @@ function applySkillDamageModifiers(
     const distanceRate = numberMod(modifiers, 'distanceDamageBonusRatePerTile');
     if (distanceRate !== undefined) adjusted = Math.floor(adjusted * (1 + distanceRate * distance));
   }
-  const targetBoss = effectiveDefinition(state, definitions, target).isBoss === true;
-  adjusted += getDiceCardGiantHunterBonus(state, attacker.ownerId, target.maxHealth, targetBoss ? 0.25 : 1);
   return Math.max(1, Math.floor(adjusted));
+}
+
+function skillProportionalDamage(
+  state: CombatState,
+  definitions: Map<string, DiceDefinition>,
+  attacker: CombatDie,
+  target: CombatDie
+): number {
+  const bossMitigation = effectiveDefinition(state, definitions, target).isBoss === true ? 0.25 : 1;
+  return getDiceCardGiantHunterBonus(state, attacker.ownerId, target.maxHealth, bossMitigation);
+}
+
+function dealSkillDamage(
+  state: CombatState,
+  definitions: Map<string, DiceDefinition>,
+  attacker: CombatDie,
+  target: CombatDie,
+  rawDamage: number,
+  modifiers: SkillModifiers | undefined,
+  events: CombatEvent[],
+  random: RandomSource,
+  options: { critical?: boolean; allowCritical?: boolean; sourceLabel?: string; chainDepth?: number; suppressEvent?: boolean; ignoreShield?: boolean; applyCardOffense?: boolean; proportionalDamage?: number } = {}
+): { dealt: number; absorbed: number; appliedDealt: number; defeated: boolean; critical: boolean } {
+  const damage = applySkillDamageModifiers(state, definitions, attacker, target, rawDamage, modifiers);
+  const proportionalDamage = skillProportionalDamage(state, definitions, attacker, target);
+  return dealDamage(state, definitions, attacker, target, damage, events, random, {
+    ...options,
+    proportionalDamage: Math.max(0, Math.floor((options.proportionalDamage ?? 0) + proportionalDamage))
+  });
 }
 
 function criticalChance(
@@ -1530,23 +1666,29 @@ function dealDamage(
   rawDamage: number,
   events: CombatEvent[],
   random: RandomSource,
-  options: { critical?: boolean; allowCritical?: boolean; sourceLabel?: string; chainDepth?: number; suppressEvent?: boolean; ignoreShield?: boolean; applyCardOffense?: boolean } = {}
+  options: { critical?: boolean; allowCritical?: boolean; sourceLabel?: string; chainDepth?: number; suppressEvent?: boolean; ignoreShield?: boolean; applyCardOffense?: boolean; proportionalDamage?: number } = {}
 ): { dealt: number; absorbed: number; appliedDealt: number; defeated: boolean; critical: boolean } {
   if (target.isDestroyed) return { dealt: 0, absorbed: 0, appliedDealt: 0, defeated: false, critical: false };
   const critical = options.allowCritical !== false
     && (options.critical === true || (attacker ? random() < criticalChance(state, definitions, attacker, target) : false));
   let damage = Math.max(1, Math.floor(rawDamage));
+  let proportionalDamage = Math.max(0, Math.floor(options.proportionalDamage ?? 0));
   if (attacker && options.applyCardOffense !== false) {
     const cardMultiplier = getDiceCardOffenseMultiplier(state, attacker, effectiveDefinition(state, definitions, attacker));
     if (cardMultiplier !== 1) damage = Math.max(1, Math.floor(damage * cardMultiplier));
   }
   const cardReduction = getDiceCardReduction(state, target);
-  if (cardReduction > 0) damage = Math.max(1, Math.floor(damage * (1 - cardReduction)));
+  if (cardReduction > 0) {
+    const reducedProportional = Math.floor(proportionalDamage * (1 - cardReduction));
+    damage = Math.max(1, Math.floor((damage + proportionalDamage) * (1 - cardReduction)) - reducedProportional);
+    proportionalDamage = reducedProportional;
+  }
   const combanityMultiplier = Math.max(0, attacker?.combanityMultiplier ?? 1);
   if (combanityMultiplier !== 1) damage = Math.max(1, Math.floor(damage * combanityMultiplier));
   const combanityReduction = clamp(target.combanityReduction ?? 0, 0, 0.9);
   if (combanityReduction > 0) damage = Math.max(1, Math.floor(damage * (1 - combanityReduction)));
   if (critical && attacker) damage = Math.floor(damage * criticalMultiplier(state, definitions, attacker, target));
+  damage += proportionalDamage;
   if (target.fractureRate > 0) damage = Math.floor(damage * (1 + target.fractureRate));
   const absorbed = options.ignoreShield ? 0 : Math.min(target.shieldHp, damage);
   target.shieldHp = Math.max(0, target.shieldHp - absorbed);
@@ -1688,8 +1830,7 @@ function applyGenericSkillEffect(
   summonFromModifiers(state, definitions, source, modifiers, events, random);
   if (options.allowDamage !== false && hasSkillDamage(modifiers) && target && !target.isDestroyed) {
     const rawDamage = pipScaledDamage(definition, modifiers, 'skillDamage', options.pips ?? source.pips, definition.attack);
-    const damage = applySkillDamageModifiers(state, definitions, source, target, rawDamage, modifiers);
-    const hit = dealDamage(state, definitions, source, target, damage, events, random, {
+    const hit = dealSkillDamage(state, definitions, source, target, rawDamage, modifiers, events, random, {
       suppressEvent: options.historyStyle !== undefined
     });
     if (options.historyStyle) {
@@ -1918,7 +2059,8 @@ function applyPlague(
     fractureRate: 0,
     fractureTurns: 0,
     growth: 0,
-    boostedAttacks: 0
+    boostedAttacks: 0,
+    summoned: true
   };
   if (!defeatedPosition || state.dice.length >= MAX_COMBAT_DICE || living(state, source.ownerId).length >= MAX_DICE_PER_SIDE) return;
   const footprint = footprintFor(definition);
@@ -1937,6 +2079,7 @@ function applyPlague(
   occupy(spawned, definition, defeatedPosition, occupied);
   state.dice.push(spawned);
   definitions.set(instanceId, definition);
+  getCombanityTracker(state, source.ownerId)?.recordSummon(instanceId);
   addEvent(events, 'summon', `${effectiveDefinition(state, definitions, source).title} spreads the plague, raising ${definition.title}.`, {
     ownerId: source.ownerId,
     sourceId: source.instanceId,
@@ -2014,6 +2157,7 @@ function handleDefeat(
     ownerId: target.ownerId,
     targetId: target.instanceId
   });
+  getCombanityTracker(state, target.ownerId)?.recordLoadoutDefeat(target.instanceId);
   captureSouls(state, definitions, target, events, random);
   if (onDeathModifiers) triggerNuclear(state, definitions, target, onDeathModifiers, events, random, defeatedPosition, true);
 
@@ -2119,6 +2263,15 @@ function handleDefeat(
   applyPlague(state, definitions, attacker, target, modifiers, events, defeatedPosition);
 }
 
+function getShieldGainMultiplier(
+  state: CombatState,
+  definitions: Map<string, DiceDefinition>,
+  source: CombatDie
+): number {
+  const definition = effectiveDefinition(state, definitions, source);
+  return Math.max(0, source.combanityMultiplier ?? 1) * getDiceCardOffenseMultiplier(state, source, definition);
+}
+
 function applyOnDamaged(
   state: CombatState,
   definitions: Map<string, DiceDefinition>,
@@ -2149,7 +2302,7 @@ function applyOnDamaged(
   if (target.currentHealth > 0) {
     const shield = numberMod(modifiers, 'shield');
     if (shield !== undefined) {
-      const shieldAmount = Math.max(1, Math.ceil(shield));
+      const shieldAmount = Math.max(1, Math.ceil(shield * getShieldGainMultiplier(state, definitions, target)));
       target.shieldHp += shieldAmount;
       const shieldDuration = numberMod(modifiers, 'statusDuration');
       if (shieldDuration !== undefined && shieldDuration > 0) {
@@ -2213,7 +2366,8 @@ function heal(
   target: CombatDie,
   amount: number,
   events: CombatEvent[],
-  random: RandomSource
+  random: RandomSource,
+  options: { historyStyle?: 'siphon' } = {}
 ): { displayed: number; critical: boolean } {
   if (target.isDestroyed) return { displayed: 0, critical: false };
   const critical = random() < BASE_CRITICAL_CHANCE;
@@ -2224,14 +2378,17 @@ function heal(
   if (healed <= 0) return { displayed: 0, critical: false };
   target.currentHealth += healed;
   const sourceTitle = effectiveDefinition(state, definitions, source).title;
-  const targetLabel = source.instanceId === target.instanceId
-    ? 'itself'
-    : effectiveDefinition(state, definitions, target).title;
-  addEvent(events, 'heal', `${sourceTitle} heals ${targetLabel} for ${displayed}${formatCriticalSuffix(critical)} health.`, {
+  const targetTitle = effectiveDefinition(state, definitions, target).title;
+  const targetLabel = source.instanceId === target.instanceId ? 'itself' : targetTitle;
+  const targetName = targetTitle.replace(/\s+Dice$/i, '');
+  const historyText = options.historyStyle === 'siphon'
+    ? `${targetName} gains ${healed} health!`
+    : `${sourceTitle} heals ${targetLabel} for ${displayed}${formatCriticalSuffix(critical)} health.`;
+  addEvent(events, 'heal', historyText, {
     ownerId: target.ownerId,
     sourceId: source.instanceId,
     targetId: target.instanceId,
-    amount: displayed,
+    amount: options.historyStyle === 'siphon' ? healed : displayed,
     critical
   });
   return { displayed, critical };
@@ -2397,7 +2554,8 @@ function summon(
       fractureRate: 0,
       fractureTurns: 0,
       growth: 0,
-      boostedAttacks: 0
+      boostedAttacks: 0,
+      summoned: true
     };
     const patternedCandidates = (options.pattern ?? [])
       .filter((entry) => Array.isArray(entry) && entry.length >= 2 && typeof entry[0] === 'number' && typeof entry[1] === 'number')
@@ -2419,6 +2577,7 @@ function summon(
     die.gridPosition = position;
     state.dice.push(die);
     definitions.set(instanceId, definition);
+    getCombanityTracker(state, source.ownerId)?.recordSummon(instanceId);
     addEvent(events, 'summon', `${definition.title} is summoned.`, {
       ownerId: source.ownerId,
       sourceId: source.instanceId,
@@ -2451,9 +2610,9 @@ function applyPassiveOnHit(
 
   if (hasSplashEffect(modifiers)) {
     const splash = pipScaledDamage(definition, modifiers, 'splashDamage', attacker.pips, definition.attack);
-    const victims = boardDice(state, target.ownerId).filter((die) => (
+    const victims = boardDice(state, otherOwner(attacker.ownerId)).filter((die) => (
       die.instanceId !== target.instanceId
-      && distanceBetween(target, die, definitions, state) <= 1
+      && connectedFootprintDistance(state, definitions, target, die) <= 1
     ));
     for (const victim of victims) {
       dealDamage(state, definitions, attacker, victim, splash, events, random, { allowCritical: false });
@@ -2467,10 +2626,7 @@ function applyPassiveOnHit(
   }
   if (hasHeatwaveEffect(modifiers)) {
     const heatwave = pipScaledDamage(definition, modifiers, 'heatwaveDamage', attacker.pips, definition.attack);
-    const victims = boardDice(state, target.ownerId).filter((die) => (
-      footprintRowDistance(state, definitions, attacker, die) <= 1
-      && heatwaveDistance(state, definitions, attacker, die) <= 1
-    ));
+    const victims = heatwaveTargetsFor(state, definitions, attacker, modifiers);
     applyHeatwaveDamage(state, definitions, attacker, victims, heatwave, events, random);
   }
   if (hasPierceEffect(modifiers)) {
@@ -2559,35 +2715,79 @@ function applyRicochet(
 }
 
 function addMana(
+  state: CombatState,
+  definitions: Map<string, DiceDefinition>,
   attacker: CombatDie,
   definition: DiceDefinition,
   amount = 1,
-  events?: CombatEvent[],
-  state?: CombatState
+  split = false
 ): void {
   if ((attacker.mana['manaPausedTurns'] ?? 0) > 0) return;
-  activeSkills(definition, attacker.classLevel).forEach((skill, index) => {
+  const skills = availableActiveSkills(state, definitions, attacker, definition);
+  const total = Math.max(0, Math.floor(amount));
+  if (total <= 0 || skills.length === 0) return;
+  if (!split) {
+    skills.forEach(({ skill, index }) => {
+      const key = activeManaKey(skill, index);
+      const needed = Math.max(1, skill.manaNeeded ?? 1);
+      attacker.mana[key] = Math.min(needed, (attacker.mana[key] ?? 0) + total);
+    });
+    return;
+  }
+  let remaining = total;
+  const additions = new Map<ActiveSkillSlot, number>();
+  while (remaining > 0) {
+    let added = false;
+    for (const slot of skills) {
+      const { skill, index } = slot;
+      const key = activeManaKey(skill, index);
+      const needed = Math.max(1, skill.manaNeeded ?? 1);
+      const current = (attacker.mana[key] ?? 0) + (additions.get(slot) ?? 0);
+      if (current >= needed) continue;
+      additions.set(slot, (additions.get(slot) ?? 0) + 1);
+      remaining -= 1;
+      added = true;
+      if (remaining <= 0) break;
+    }
+    if (!added) break;
+  }
+  additions.forEach((gained, { skill, index }) => {
     const key = activeManaKey(skill, index);
     const needed = Math.max(1, skill.manaNeeded ?? 1);
-    attacker.mana[key] = Math.min(needed, (attacker.mana[key] ?? 0) + amount);
+    attacker.mana[key] = Math.min(needed, (attacker.mana[key] ?? 0) + gained);
   });
-  void events;
-  void state;
 }
 
-function takeMana(target: CombatDie, definition: DiceDefinition, amount: number): number {
+function takeMana(
+  state: CombatState,
+  definitions: Map<string, DiceDefinition>,
+  target: CombatDie,
+  definition: DiceDefinition,
+  amount: number
+): number {
+  const skills = availableActiveSkills(state, definitions, target, definition);
   let remaining = Math.max(0, Math.floor(amount));
-  let taken = 0;
-  for (const [index, skill] of activeSkills(definition, target.classLevel).entries()) {
-    if (remaining <= 0) break;
-    const key = activeManaKey(skill, index);
-    const available = target.mana[key] ?? 0;
-    const stolen = Math.min(available, remaining);
-    if (stolen <= 0) continue;
-    target.mana[key] = available - stolen;
-    remaining -= stolen;
-    taken += stolen;
+  const removals = new Map<ActiveSkillSlot, number>();
+  while (remaining > 0) {
+    let removed = false;
+    for (const slot of skills) {
+      const { skill, index } = slot;
+      const key = activeManaKey(skill, index);
+      const current = (target.mana[key] ?? 0) - (removals.get(slot) ?? 0);
+      if (current <= 0) continue;
+      removals.set(slot, (removals.get(slot) ?? 0) + 1);
+      remaining -= 1;
+      removed = true;
+      if (remaining <= 0) break;
+    }
+    if (!removed) break;
   }
+  let taken = 0;
+  removals.forEach((lost, { skill, index }) => {
+    const key = activeManaKey(skill, index);
+    target.mana[key] = Math.max(0, (target.mana[key] ?? 0) - lost);
+    taken += lost;
+  });
   return taken;
 }
 
@@ -2622,17 +2822,17 @@ function chargeMana(
         footprintFor(effectiveDefinition(state, definitions, target)),
         radius
       ));
-  if (selfGain > 0) addMana(source, definition, selfGain);
+  if (selfGain > 0) addMana(state, definitions, source, definition, selfGain, true);
   if (allyGain > 0) {
     for (const ally of boardDice(state, source.ownerId)) {
       if (ally.instanceId === source.instanceId || !withinManaRadius(ally)) continue;
-      addMana(ally, effectiveDefinition(state, definitions, ally), allyGain);
+      addMana(state, definitions, ally, effectiveDefinition(state, definitions, ally), allyGain, true);
     }
   }
   if (foeGain > 0) {
     for (const foe of boardDice(state, otherOwner(source.ownerId))) {
       if (!withinManaRadius(foe)) continue;
-      addMana(foe, effectiveDefinition(state, definitions, foe), foeGain);
+      addMana(state, definitions, foe, effectiveDefinition(state, definitions, foe), foeGain, true);
     }
   }
   if (steal > 0) {
@@ -2644,9 +2844,9 @@ function chargeMana(
     let stolen = 0;
     for (const target of targets) {
       if (target.instanceId === source.instanceId) continue;
-      stolen += takeMana(target, effectiveDefinition(state, definitions, target), steal);
+      stolen += takeMana(state, definitions, target, effectiveDefinition(state, definitions, target), steal);
     }
-    if (stolen > 0) addMana(source, definition, stolen);
+    if (stolen > 0) addMana(state, definitions, source, definition, stolen, true);
   }
   const summary = [
     selfGain > 0 ? `+${selfGain} self` : '',
@@ -2671,10 +2871,8 @@ function fireActive(
   rules: MatchRules
 ): 'fired' | 'free' | 'none' {
   const definition = effectiveDefinition(state, definitions, attacker);
-  const slots = activeSkills(definition, attacker.classLevel);
-  for (let index = 0; index < slots.length; index += 1) {
-    const skill = slots[index];
-    if (!skill) continue;
+  const slots = availableActiveSkills(state, definitions, attacker, definition);
+  for (const { skill, index } of slots) {
     const key = activeManaKey(skill, index);
     const needed = Math.max(1, skill.manaNeeded ?? 1);
     if ((attacker.mana[key] ?? 0) < needed) continue;
@@ -2693,6 +2891,7 @@ function fireActive(
     if (booleanMod(modifiers, 'instakill') && target) {
       const targetDefinition = effectiveDefinition(state, definitions, target);
       const targetIsBoss = targetDefinition.isBoss === true;
+      const proportionalDamage = targetIsBoss ? skillProportionalDamage(state, definitions, attacker, target) : 0;
       const damage = targetIsBoss
         ? applySkillDamageModifiers(
             state,
@@ -2705,7 +2904,8 @@ function fireActive(
         : target.currentHealth;
       const hit = dealDamage(state, definitions, attacker, target, damage, events, random, {
         allowCritical: false,
-        ignoreShield: !targetIsBoss
+        ignoreShield: !targetIsBoss,
+        proportionalDamage
       });
       addEvent(events, 'skill', targetIsBoss
         ? `${definition.title} reaps ${targetDefinition.title} for ${hit.dealt} damage.`
@@ -2734,12 +2934,13 @@ function fireActive(
           random
         );
         if (!victim) break;
-        const hit = dealDamage(
+        const hit = dealSkillDamage(
           state,
           definitions,
           attacker,
           victim,
-          applySkillDamageModifiers(state, definitions, attacker, victim, damage, modifiers),
+          damage,
+          modifiers,
           events,
           random
         );
@@ -2761,16 +2962,17 @@ function fireActive(
       const mainDamage = hasSkillDamage(modifiers)
         ? resolveSkillDamage(definition, modifiers, attacker.pips, definition.attack)
         : definition.attack;
-      dealDamage(state, definitions, attacker, target, applySkillDamageModifiers(state, definitions, attacker, target, mainDamage, modifiers), events, random);
+      dealSkillDamage(state, definitions, attacker, target, mainDamage, modifiers, events, random);
       if (!target.isDestroyed) {
         const pierceRange = Math.max(1, Math.floor(numberMod(modifiers, 'pierceBehindRange') ?? 1));
         for (const victim of pierceBehindTargets(state, definitions, attacker, target, pierceRange)) {
-          dealDamage(
+          dealSkillDamage(
             state,
             definitions,
             attacker,
             victim,
-            applySkillDamageModifiers(state, definitions, attacker, victim, pierceDamage, modifiers),
+            pierceDamage,
+            modifiers,
             events,
             random,
             { allowCritical: false }
@@ -2786,12 +2988,13 @@ function fireActive(
         ? boardDice(state, attacker.ownerId)
         : target ? [target] : [];
       for (const victim of victims) {
-        dealDamage(
+        dealSkillDamage(
           state,
           definitions,
           attacker,
           victim,
-          applySkillDamageModifiers(state, definitions, attacker, victim, baseDamage, modifiers),
+          baseDamage,
+          modifiers,
           events,
           random
         );
@@ -2808,7 +3011,7 @@ function fireActive(
 
     const shield = numberMod(modifiers, 'shield');
     if (shield !== undefined) {
-      const shieldAmount = Math.max(1, Math.ceil(shield));
+      const shieldAmount = Math.max(1, Math.ceil(shield * getShieldGainMultiplier(state, definitions, attacker)));
       attacker.shieldHp += shieldAmount;
       const shieldDuration = numberMod(modifiers, 'statusDuration');
       if (shieldDuration !== undefined && shieldDuration > 0) {
@@ -2826,7 +3029,7 @@ function fireActive(
       const splashDamage = pipScaledDamage(definition, modifiers, 'splashDamage', attacker.pips, definition.attack);
       const victims = boardDice(state, otherOwner(attacker.ownerId)).filter((die) => (
         die.instanceId !== target?.instanceId
-        && footprintChebyshevDistance(state, definitions, splashAnchor, die) <= 1
+        && connectedFootprintDistance(state, definitions, splashAnchor, die) <= 1
       ));
       for (const victim of victims) dealDamage(state, definitions, attacker, victim, splashDamage, events, random, { allowCritical: false });
     }
@@ -2840,10 +3043,7 @@ function fireActive(
 
     if (hasHeatwaveEffect(modifiers) && target) {
       const heatwaveDamage = pipScaledDamage(definition, modifiers, 'heatwaveDamage', attacker.pips, definition.attack);
-      const victims = boardDice(state, otherOwner(attacker.ownerId)).filter((die) => (
-        die.instanceId !== target.instanceId
-        && footprintChebyshevDistance(state, definitions, target, die) <= 1
-      ));
+      const victims = heatwaveTargetsFor(state, definitions, attacker, modifiers);
       applyHeatwaveDamage(state, definitions, attacker, victims, heatwaveDamage, events, random);
     }
 
@@ -2867,6 +3067,7 @@ function fireActive(
 
       for (let meteorIndex = 0; meteorIndex < meteorCount; meteorIndex += 1) {
         let origin: BattlePosition | undefined;
+        let originBoardSide: OwnerId = otherOwner(attacker.ownerId);
         if (randomOrientation) {
           origin = {
             row: Math.floor(random() * GRID_SIZE),
@@ -2878,23 +3079,28 @@ function fireActive(
           if (!picked) break;
           const pickedDefinition = effectiveDefinition(state, definitions, picked);
           origin = pickRandom(cellsFor(picked, pickedDefinition), random);
+          originBoardSide = boardSideOf(picked);
         }
         if (!origin) continue;
 
-        const impactTiles = plusPatternTiles(origin);
+        const impactTiles = plusPatternTiles(origin, originBoardSide);
         const hitVictims = new Set<string>();
         for (const victim of enemyDice) {
           if (victim.isDestroyed || victim.zone !== 'board' || !victim.gridPosition) continue;
           const victimCells = cellsFor(victim, effectiveDefinition(state, definitions, victim));
-          const struck = victimCells.some((cell) => impactTiles.some((tile) => tile.row === cell.row && tile.col === cell.col));
+          const victimBoardSide = boardSideOf(victim);
+          const struck = victimCells.some((cell) => impactTiles.some((tile) => (
+            tile.boardSide === victimBoardSide && tile.row === cell.row && tile.col === cell.col
+          )));
           if (!struck || hitVictims.has(victim.instanceId)) continue;
           hitVictims.add(victim.instanceId);
-          dealDamage(
+          dealSkillDamage(
             state,
             definitions,
             attacker,
             victim,
-            applySkillDamageModifiers(state, definitions, attacker, victim, Math.max(1, Math.floor(meteorDamage)), modifiers),
+            Math.max(1, Math.floor(meteorDamage)),
+            modifiers,
             events,
             random
           );
@@ -3053,6 +3259,10 @@ function transformDie(
     refreshTransformDuration(state, definitions, die);
     return;
   }
+  const currentDefinition = effectiveDefinition(state, definitions, die);
+  activeSkills(currentDefinition, die.classLevel).forEach(({ skill, index }) => {
+    delete die.mana[activeManaKey(skill, index)];
+  });
   die.transformIndex = nextIndex;
   if (stats.transformDuration !== undefined && Number.isFinite(stats.transformDuration) && stats.transformDuration >= 0) {
     die.transformTurns = Math.floor(stats.transformDuration);
@@ -3354,7 +3564,7 @@ function basicAttack(
       hits += 1;
       applyRicochet(state, definitions, attacker, healTarget, modifiers, true, definition.attack, events, random);
     }
-    if (healedTotal > 0 && !attacker.isDestroyed) addMana(attacker, definition);
+    if (healedTotal > 0 && !attacker.isDestroyed) addMana(state, definitions, attacker, definition);
     insertEvent(events, eventIndex, 'attack', `${definition.title} heals ${healTargetLabel}${hits > 1 ? ` ${hits} times` : ''} for ${healedTotal}${formatCriticalSuffix(anyCritical)} health.`, {
       ownerId: attacker.ownerId,
       sourceId: attacker.instanceId,
@@ -3401,12 +3611,13 @@ function basicAttack(
     if (acquireTarget) acquiredTargetIds.add(projectileTarget.instanceId);
     const giantHunterTarget = effectiveDefinition(state, definitions, projectileTarget).isBoss === true ? 0.25 : 1;
     const base = definition.attack
-      + targetCurrentHealthBonus(state, definitions, attacker, projectileTarget)
       + statusBonusDamage(state, definitions, attacker, definition.attack)
-      + getDiceCardGiantHunterBonus(state, attacker.ownerId, projectileTarget.maxHealth, giantHunterTarget)
       + (attacker.mana['killDamageBonus'] ?? 0);
     const scaled = Math.max(1, Math.floor(base * damageMultiplier(state, definitions, attacker, projectileTarget) * boostMultiplier * (1 + Math.max(0, pipDamageRate))));
-    const hit = dealDamage(state, definitions, attacker, projectileTarget, scaled, events, random);
+    const proportionalDamage = targetCurrentHealthBonus(state, definitions, attacker, projectileTarget)
+      + targetMaxHealthBonus(state, definitions, attacker, projectileTarget)
+      + getDiceCardGiantHunterBonus(state, attacker.ownerId, projectileTarget.maxHealth, giantHunterTarget);
+    const hit = dealDamage(state, definitions, attacker, projectileTarget, scaled, events, random, { proportionalDamage });
     dealt += hit.dealt;
     absorbed += hit.absorbed;
     anyCritical = anyCritical || hit.critical;
@@ -3415,13 +3626,13 @@ function basicAttack(
       ricochetPrimaryCritical = hit.critical;
     }
     if (pipSiphonRate > 0 && hit.appliedDealt > 0 && !attacker.isDestroyed) {
-      heal(state, definitions, attacker, attacker, Math.floor(hit.appliedDealt * pipSiphonRate), events, random);
+      heal(state, definitions, attacker, attacker, Math.floor(hit.appliedDealt * pipSiphonRate), events, random, { historyStyle: 'siphon' });
     }
     if (!projectileTarget.isDestroyed) applyPassiveOnHit(state, definitions, attacker, projectileTarget, events, random);
     if (projectileTarget.isDestroyed && !acquireTarget) break;
   }
+  if (!attacker.isDestroyed) addMana(state, definitions, attacker, definition);
   if (dealt > 0 && !attacker.isDestroyed) {
-    addMana(attacker, definition);
     const ricochetBaseDamage = ricochetPrimaryCritical
       ? Math.floor(ricochetBase * criticalMultiplier(state, definitions, attacker, target))
       : ricochetBase;
@@ -3436,33 +3647,35 @@ function basicAttack(
   });
 }
 
+function selectCombanityForOwner(state: CombatState, ownerId: OwnerId): CombatDie[] {
+  const tracker = getCombanityTracker(state, ownerId);
+  return selectCombanityDice(
+    state.dice,
+    ownerId,
+    (die) => isCombanitySummonDie(die),
+    (die) => tracker?.isEligible(die.instanceId) ?? false
+  );
+}
+
 function combanityBonus(state: CombatState, ownerId: OwnerId): { multiplier: number; reduction: number; label: string } {
-  const values = state.dice
-    .filter((die) => die.ownerId === ownerId && !die.isDestroyed && (die.zone === 'board' || die.zone === 'hand'))
-    .map((die) => die.pips)
-    .sort((left, right) => left - right);
-  const counts = new Map<number, number>();
-  values.forEach((pip) => counts.set(pip, (counts.get(pip) ?? 0) + 1));
-  const groups = [...counts.values()].sort((left, right) => right - left);
-  const key = [...new Set(values)].join(',');
-  const smallStraight = key.includes('1,2,3,4') || key.includes('2,3,4,5') || key.includes('3,4,5,6');
-  const largeStraight = key === '1,2,3,4,5' || key === '2,3,4,5,6';
-  if ((groups[0] ?? 0) >= 5) return { multiplier: 6, reduction: 1, label: 'Five-of-a-kind' };
-  if ((groups[0] ?? 0) >= 4) return { multiplier: 4, reduction: 0.5, label: 'Four-of-a-kind' };
-  if ((groups[0] ?? 0) >= 3 && (groups[1] ?? 0) >= 2) return { multiplier: 3, reduction: 0.35, label: 'Full House' };
-  if (largeStraight) return { multiplier: 2, reduction: 0.25, label: 'Large Straight' };
-  if (smallStraight) return { multiplier: 1.5, reduction: 0.2, label: 'Small Straight' };
-  if ((groups[0] ?? 0) >= 3) return { multiplier: 2, reduction: 0, label: 'Three-of-a-kind' };
-  if ((groups[0] ?? 0) >= 2 && (groups[1] ?? 0) >= 2) return { multiplier: 1.5, reduction: 0, label: 'Two Pair' };
-  if ((groups[0] ?? 0) >= 2) return { multiplier: 1.2, reduction: 0, label: 'Pair' };
-  return { multiplier: 1, reduction: 0, label: 'Classic' };
+  return getCombanityCombo(selectCombanityForOwner(state, ownerId).map((die) => die.pips));
 }
 
 function applyCombanity(state: CombatState, events: CombatEvent[]): void {
+  syncCombanityRuntime(state);
   const player = combanityBonus(state, 'player');
   const enemy = combanityBonus(state, 'enemy');
+  const eligibleIds = new Set([
+    ...selectCombanityForOwner(state, 'player').map((die) => die.instanceId),
+    ...selectCombanityForOwner(state, 'enemy').map((die) => die.instanceId)
+  ]);
   for (const die of state.dice) {
-    if (die.isDestroyed) continue;
+    if (die.isDestroyed || die.zone !== 'board') continue;
+    if (!eligibleIds.has(die.instanceId)) {
+      die.combanityMultiplier = undefined;
+      die.combanityReduction = undefined;
+      continue;
+    }
     const bonus = die.ownerId === 'player' ? player : enemy;
     die.combanityMultiplier = bonus.multiplier;
     die.combanityReduction = clamp(bonus.reduction, 0, 0.9);
@@ -3492,6 +3705,7 @@ function applyNecromancy(
       revived.gridPosition = undefined;
       revived.attacksRemaining = 0;
       revived.hasFinishedAttacking = true;
+      getCombanityTracker(state, ownerId)?.recordLoadoutRevive(revived.instanceId);
       addEvent(events, 'revive', `${definition?.title ?? revived.typeId} rises again through Necromancy.`, {
         ownerId,
         targetId: revived.instanceId
@@ -3532,7 +3746,8 @@ function applyNecromancy(
       fractureRate: 0,
       fractureTurns: 0,
       growth: 0,
-      boostedAttacks: 0
+      boostedAttacks: 0,
+      summoned: true
     });
     definitions.set(instanceId, definition);
     addEvent(events, 'summon', `${definition.title} is raised through Necromancy.`, {
@@ -3551,7 +3766,7 @@ function startCombat(
   rules: MatchRules
 ): void {
   applyInfiltratorPlacements(state, definitions, events);
-  if (rules.randomMode && rules.randomModifier === 'Combanity') applyCombanity(state, events);
+  if (rules.randomMode && isCombanityGamemode(rules.randomModifier)) applyCombanity(state, events);
   for (const die of state.dice) {
     if (die.shieldHp <= 0) die.shieldTurns = 0;
     else if (die.shieldTurns <= 0) die.shieldHp = 0;
@@ -3651,9 +3866,9 @@ function startCombat(
       if (target) {
         if (hasSplashEffect(modifiers)) {
           const splashDamage = pipScaledDamage(definition, modifiers, 'splashDamage', die.pips, definition.attack);
-          const victims = boardDice(state, target.ownerId).filter((victim) => (
+          const victims = boardDice(state, otherOwner(die.ownerId)).filter((victim) => (
             victim.instanceId !== target.instanceId
-            && footprintChebyshevDistance(state, definitions, target, victim) <= 1
+            && connectedFootprintDistance(state, definitions, target, victim) <= 1
           ));
           for (const victim of victims) dealDamage(state, definitions, die, victim, splashDamage, events, random, { allowCritical: false });
         }
@@ -3665,10 +3880,7 @@ function startCombat(
         }
         if (hasHeatwaveEffect(modifiers)) {
           const heatwave = pipScaledDamage(definition, modifiers, 'heatwaveDamage', die.pips, definition.attack);
-          const victims = boardDice(state, target.ownerId).filter((victim) => (
-            victim.instanceId !== target.instanceId
-            && footprintChebyshevDistance(state, definitions, target, victim) <= 1
-          ));
+          const victims = heatwaveTargetsFor(state, definitions, die, modifiers);
           applyHeatwaveDamage(state, definitions, die, victims, heatwave, events, random);
         }
       }
@@ -3763,7 +3975,7 @@ function startCombat(
   for (const die of state.dice) {
     if (die.zone !== 'board' || die.isDestroyed) continue;
     const gain = getDiceCardManaPotionGain(state, die.ownerId);
-    if (gain > 0) addMana(die, effectiveDefinition(state, definitions, die), gain);
+    if (gain > 0) addMana(state, definitions, die, effectiveDefinition(state, definitions, die), gain, true);
   }
   addEvent(events, 'round', `Round ${state.turn} begins.`, {});
 }
@@ -4012,23 +4224,24 @@ export function resolveCombat(
       continue;
     }
     const healingAttack = hasUnlockedBooleanModifier(definition, 'healOnAttack', attacker.classLevel);
-    const readyActiveCandidate = activeSkills(definition, attacker.classLevel).find((skill, index) => (
-      (attacker.mana[activeManaKey(skill, index)] ?? 0) >= Math.max(1, skill.manaNeeded ?? 1)
-    ));
+    const readyActiveCandidate = availableActiveSkills(state, definitions, attacker, definition)
+      .find(({ skill, index }) => (
+        (attacker.mana[activeManaKey(skill, index)] ?? 0) >= Math.max(1, skill.manaNeeded ?? 1)
+      ));
     const activeHealing = readyActiveCandidate
-      ? numberMod(readyActiveCandidate.modifiers, 'skillHealing') !== undefined
+      ? numberMod(readyActiveCandidate.skill.modifiers, 'skillHealing') !== undefined
       : false;
     const activeHealTarget = activeHealing
       ? selectHealTarget(state, definitions, attacker, true)
       : undefined;
     const readyActive = activeHealing && !activeHealTarget ? undefined : readyActiveCandidate;
     const targetMode = readyActive
-      ? stringMod(readyActive.modifiers, 'activeSkillTargeting')
-        ?? stringMod(readyActive.modifiers, 'skillTargeting')
+      ? stringMod(readyActive.skill.modifiers, 'activeSkillTargeting')
+        ?? stringMod(readyActive.skill.modifiers, 'skillTargeting')
         ?? definition.targetingMode
       : firstStringModifier(definition, 'skillTargeting') ?? definition.targetingMode;
     const readyActiveAlliesOnly = readyActive
-      ? booleanMod(readyActive.modifiers, 'activeOnlyTargetsAllies') || booleanMod(readyActive.modifiers, 'onlyTargetsAllies')
+      ? booleanMod(readyActive.skill.modifiers, 'activeOnlyTargetsAllies') || booleanMod(readyActive.skill.modifiers, 'onlyTargetsAllies')
       : false;
     const target = healingAttack
       ? selectHealTarget(state, definitions, attacker)
@@ -4066,6 +4279,7 @@ export function resolveCombat(
         if (living(state, 'player').length === 0 || living(state, 'enemy').length === 0) break;
         continue;
       }
+      if (attacker.attacksRemaining > 0) addMana(state, definitions, attacker, definition, attacker.attacksRemaining, true);
       attacker.attacksRemaining = 0;
       attacker.hasFinishedAttacking = true;
       continue;
@@ -4112,7 +4326,7 @@ export function resolveCombat(
   }
 
   tickEndOfRound(state, definitions, events, random, catalog, rules);
-  if (rules.randomMode && rules.randomModifier === 'Necromancy') {
+  if (rules.randomMode && isNecromancyGamemode(rules.randomModifier)) {
     applyNecromancy(state, definitions, events, random, catalog, rules);
   }
   return { state, events };

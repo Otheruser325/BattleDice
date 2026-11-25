@@ -27,9 +27,11 @@ export interface DiceSkillRuntimeMeta extends DiceStatusEffectDurationProperties
   splashDamageRatesByPip?: Record<string, number>;
   hasSplash?: boolean;
   hasHeatwave?: boolean;
+  heatwaveRadius?: number;
   heatwaveDamage?: number;
   heatwaveDamageRate?: number;
   heatwaveDamageRatesByPip?: Record<string, number>;
+  ignitionRate?: number;
   chainDamage?: number;
   chainDamageRate?: number;
   chainDamageRatesByPip?: Record<string, number>;
@@ -126,6 +128,7 @@ export interface DiceSkillRuntimeMeta extends DiceStatusEffectDurationProperties
   teleportSkillFireIndex?: number;
   isInfiltrator?: boolean;
   strikeFirst?: boolean;
+  infiltrationFirstHitStatus?: DiceStatusEffect;
   attackCount?: number;
   attackCountIncrease?: number;
   projectileCount?: number;
@@ -576,9 +579,10 @@ export function getRuntimeSkillMeta(definition: DiceDefinition | undefined, acti
   const skills = includePhaseHooks
     ? validDefinition.skills
     : validDefinition.skills.filter((skill) => skill.type !== 'CombatStart' && skill.type !== 'CombatEnd');
-  const primary = skills[0];
+  const primary = skills.find((skill) => skill.adjacencyBlocked !== true) ?? skills[0];
   const modifiers = primary?.modifiers;
-  const skillOfType = (type: DiceSkillType) => skills.find((skill) => skill.type === type);
+  const skillOfType = (type: DiceSkillType) => skills.find((skill) => skill.type === type && skill.adjacencyBlocked !== true)
+    ?? skills.find((skill) => skill.type === type);
   const selectedActiveSkill = activeSkillIndex === undefined || skills[activeSkillIndex]?.type !== 'Active'
     ? undefined
     : skills[activeSkillIndex];
@@ -782,6 +786,14 @@ export function getRuntimeSkillMeta(definition: DiceDefinition | undefined, acti
   const heatwaveDamage = allModifiers
     .map((modifier) => (modifier as { heatwaveDamage?: number }).heatwaveDamage)
     .find((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  const heatwaveRadius = allModifiers
+    .map((modifier) => (modifier as { heatwaveRadius?: unknown }).heatwaveRadius)
+    .map((value) => typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : undefined)
+    .find((value): value is number => value !== undefined);
+  const ignitionRate = allModifiers
+    .map((modifier) => (modifier as { ignitionRate?: unknown }).ignitionRate)
+    .map((value) => typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : undefined)
+    .find((value): value is number => value !== undefined);
   const splashDamageRate = allModifiers
     .map((modifier) => (modifier as { splashDamageRate?: number }).splashDamageRate)
     .find((value): value is number => typeof value === 'number' && Number.isFinite(value));
@@ -841,9 +853,11 @@ export function getRuntimeSkillMeta(definition: DiceDefinition | undefined, acti
     hasHeatwave,
     splashDamageRate,
     splashDamageRatesByPip,
+    heatwaveRadius,
     heatwaveDamage,
     heatwaveDamageRate,
     heatwaveDamageRatesByPip,
+    ignitionRate,
     chainDamage: allModifiers
       .map((modifier) => (modifier as { chainDamage?: number }).chainDamage)
       .find((value): value is number => typeof value === 'number' && Number.isFinite(value)),
@@ -928,7 +942,9 @@ export function getRuntimeSkillMeta(definition: DiceDefinition | undefined, acti
     canReversePips: Boolean((modifiers as { canReversePips?: boolean } | undefined)?.canReversePips === true),
     reverseLimit: (() => {
       const value = (modifiers as { reverseLimit?: unknown } | undefined)?.reverseLimit;
-      return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : undefined;
+      return typeof value === 'number' && Number.isFinite(value)
+        ? (value < 0 ? -1 : Math.max(0, Math.floor(value)))
+        : undefined;
     })(),
     reverseCooldown: (() => {
       const value = (modifiers as { reverseCooldown?: unknown } | undefined)?.reverseCooldown;
@@ -995,6 +1011,7 @@ export function getRuntimeSkillMeta(definition: DiceDefinition | undefined, acti
     })(),
     isInfiltrator: Boolean((modifiers as { isInfiltrator?: boolean } | undefined)?.isInfiltrator === true),
     strikeFirst: Boolean((modifiers as { strikeFirst?: boolean } | undefined)?.strikeFirst === true),
+    infiltrationFirstHitStatus: parseStatusEffect((modifiers as { infiltrationFirstHitStatus?: string } | undefined)?.infiltrationFirstHitStatus),
     lockSideTargeting,
     lockDuration,
     lockUnlockApplyStatusEffect,
@@ -1106,9 +1123,6 @@ export function resolveDamage(
   if (meta.randomDamage) {
     const { min, max } = meta.randomDamage;
     damage = secureRandomBetween(min, max);
-  }
-  if (meta.targetMaxHpBonusRate && !meta.checkForAdjacentAllies) {
-    damage += Math.floor(target.maxHealth * meta.targetMaxHpBonusRate);
   }
   if (meta.targetCurrentHpBonusRate) {
     damage += Math.floor(target.currentHealth * meta.targetCurrentHpBonusRate);

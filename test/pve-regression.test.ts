@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { applyClassProgression, applyStatModifiers, applyTransformStats, BOSS_CLASS_STAT_MULTIPLIER, CLASS_UP_STAT_MULTIPLIER, getBossClassMultiplier, getClassBenefitValue, getClassMultiplier, getClassScaledSkillDescription, getClassScaledTalentDescription, resolvePoolDamage } from '../src/systems/ClassProgression';
-import { DUNGEON_BOSSES, DUNGEON_MINI_BOSSES, DUNGEON_BOSS_BERSERK_SKILL_MULTIPLIER, DUNGEON_CARRYOVER_DICE_CAP, DUNGEON_CARRYOVER_MANA_CAP, DUNGEON_CARRYOVER_STAT_CAP, DUNGEON_CARRYOVER_STACK_CAP, DUNGEON_CARRYOVER_TURNS_CAP, DUNGEON_FIRST_EVENT_KEY, DUNGEON_MAX_CLASS_LEVEL, DUNGEON_MODIFIERS, DUNGEON_REWARD_WAVES, canGrantDungeonCopyAmount, canUseDungeonCards, isLegacyDiceCardMode, getDungeonDifficulty, getDungeonEliteDieSides, getDungeonEliteSkillMultiplier, getDungeonEnemyCriticalChance, getDungeonEventWindow, getDungeonModifier, getDungeonMusicEffects, getDungeonNextWaveTurn, getDungeonStageReward, getDungeonSpeedMultiplier, getDungeonWaveSpec, normalizeDungeonCarryover, normalizeDungeonCopyAmount, pickDungeonCopyTypeId, resolveDungeonCarryoverInstanceIds, resolveDungeonWaveLoadout } from '../src/systems/DungeonEvent';
+import { DUNGEON_BOSSES, DUNGEON_MINI_BOSSES, DUNGEON_BOSS_BERSERK_SKILL_MULTIPLIER, DUNGEON_CARRYOVER_DICE_CAP, DUNGEON_CARRYOVER_MANA_CAP, DUNGEON_CARRYOVER_STAT_CAP, DUNGEON_CARRYOVER_STACK_CAP, DUNGEON_CARRYOVER_TURNS_CAP, DUNGEON_FIRST_EVENT_KEY, DUNGEON_MAX_CLASS_LEVEL, DUNGEON_MODIFIERS, DUNGEON_REWARD_WAVES, DUNGEON_WEEKEND_MODIFIERS, canGrantDungeonCopyAmount, canUseDungeonCards, isLegacyDiceCardMode, getDungeonDifficulty, getDungeonEliteDieSides, getDungeonEliteSkillMultiplier, getDungeonEnemyCriticalChance, getDungeonEventWindow, getDungeonModifier, getDungeonMusicEffects, getDungeonNextWaveTurn, getDungeonStageReward, getDungeonSpeedMultiplier, getDungeonWaveSpec, normalizeDungeonCarryover, normalizeDungeonCopyAmount, pickDungeonCopyTypeId, resolveDungeonCarryoverInstanceIds, resolveDungeonEncounterSeed, resolveDungeonWaveLoadout, ensureDungeonSessionSeed, normalizeDungeonSessionSeed } from '../src/systems/DungeonEvent';
 import { getBasicAttackProjectileCount, getExecutionRhythmBoost } from '../src/systems/CombatSkills';
 import { DUNGEON_ENEMY_DUPLICATE_COPY_CAP, DUNGEON_ENEMY_DUPLICATE_START_WAVE, createDungeonSeededRng, pickDungeonEnemyTypeIds, rollDungeonSeededInt } from '../src/systems/DungeonEvent';
 import { drawDungeonScopeMarks } from '../src/systems/DungeonCards';
@@ -16,7 +16,7 @@ import { normalizeDiceCopyCount } from '../src/data/dice';
 import { DUNGEON_INTRO_WAVES, getDungeonIntroForWave } from '../src/systems/DungeonIntros';
 import { COMBAT_TIME_LIMIT_MS, getCombatTimeSpeedMultiplier, scaleAnimationDuration } from '../src/systems/CombatPacing';
 import { canOfferDiceCards, DICE_CARD_KINDS, DICE_CARD_OFFER_TURNS, DICE_CARD_RARITY_FALLBACKS, DICE_CARD_VALUES, getDiceCardInfo, getDiceCardMagnitude, getDiceCardRuntimeContribution, isDiceCardTypeUpgradeKey, resolveDiceCardMaxHealth, rollDiceCards, type DiceCard } from '../src/systems/DiceCards';
-import { formatTurnWaveLabel, getDicePreviewScrollMetrics } from '../src/systems/ArenaHud';
+import { formatActiveSkillActionLabel, formatBasicHealActionLabel, formatCombatAmount, formatCombatHealingActionLabel, formatCombatSkillLabel, formatCombatSkillTypeLabel, formatHealingActionDetail, formatReverseIndicatorText, formatRicochetAggregationLabel, formatSiphonHealLine, formatTurnWaveLabel, getCombatLogCriticalKind, getDicePreviewScrollMetrics, resolveReverseIndicatorColor } from '../src/systems/ArenaHud';
 import {
   DICE_CARD_KINDS as SERVER_DICE_CARD_KINDS,
   DICE_CARD_OFFER_TURNS as SERVER_DICE_CARD_OFFER_TURNS,
@@ -25,12 +25,18 @@ import {
   getDiceCardMagnitude as getServerDiceCardMagnitude,
   resolveDiceCardMaxHealth as resolveServerDiceCardMaxHealth
 } from '../server/src/combat/dice-cards';
-import { applyDungeonCardStats, canShuffleDungeonCards, DUNGEON_CARD_KINDS, DUNGEON_CARD_MAX_STACKS, DUNGEON_MARKED_IN_SKILL, DUNGEON_SLUGFEST_SKILL, canAddDungeonCard, resolveIgnitionDamage, createDungeonCard, createDungeonCardState, dungeonCardsConflict, ensureDungeonScopeMarks, getDungeonCardDamageMultiplier, getDungeonCardDescription, getDungeonCardEffects, getDungeonCardKillsRequired, getDungeonCardMaxStacks, getDungeonCardNonUniqueDrawRarityRoll, getDungeonCardPresentation, getDungeonCardRarityRoll, getDungeonCardRarities, getDungeonCardShuffleCost, getDungeonCardStackCount, getDungeonCardUniqueDrawRarityRoll, isDungeonCardUniqueDraw, normalizeDungeonCardState, pickDungeonCard, registerDungeonCardKills, removeDungeonCardHealth, resolveDungeonCardHealthAdjustment, resolveDungeonCarryoverAttack, resolveDungeonCarryoverHealth, rollDungeonCardChoices } from '../src/systems/DungeonCards';
+import { applyDungeonCardStats, canShuffleDungeonCards, DUNGEON_CARD_KINDS, DUNGEON_CARD_MAX_STACKS, DUNGEON_FLAME_STRIKE_SKILL, DUNGEON_MARKED_IN_SKILL, DUNGEON_SLUGFEST_SKILL, DUNGEON_SOLAR_HEATWAVE_RADIUS, DUNGEON_SOLAR_IGNITION_RATE, DUNGEON_SOLAR_IGNITION_TURNS, canAddDungeonCard, resolveIgnitionDamage, createDungeonCard, createDungeonCardState, dungeonCardsConflict, ensureDungeonScopeMarks, getDungeonCardDamageMultiplier, getDungeonCardDescription, getDungeonCardEffects, getDungeonCardKillsRequired, getDungeonCardMaxStacks, getDungeonCardNonUniqueDrawRarityRoll, getDungeonCardPresentation, getDungeonCardRarityRoll, getDungeonCardRarities, getDungeonCardShuffleCost, getDungeonCardStackCount, getDungeonCardUniqueDrawRarityRoll, isDungeonCardUniqueDraw, normalizeDungeonCardState, pickDungeonCard, registerDungeonCardDefeat, registerDungeonCardKills, removeDungeonCardHealth, resolveDungeonCardHealthAdjustment, resolveDungeonCarryoverAttack, resolveDungeonCarryoverHealth, rollDungeonCardChoices, selectCardSwarmTarget } from '../src/systems/DungeonCards';
 import { findAttackTarget, getTerminalBattleOwner } from '../src/systems/BattleState';
-import { getCombatDistance, getCoveredEnemyColumns, getCoveredEnemyTileCount, getDisplayedRangeCoverage, getFootprintAdjustedRange } from '../src/systems/CombatRange';
-import { addScopeStack, getRuntimeSkillMeta, getRuntimeSkillMetaForTrigger, resolveScopeShotDamage } from '../src/systems/DiceSkills';
+import { getCombatDistance, getConnectedBoardDistance, getConnectedPlusPatternTiles, getCoveredEnemyColumns, getCoveredEnemyTileCount, getDisplayedRangeCoverage, getFootprintAdjustedRange } from '../src/systems/CombatRange';
+import { addScopeStack, getRuntimeSkillMeta, getRuntimeSkillMetaForTrigger, getStatusEffectDuration, resolveDamage, resolveScopeShotDamage } from '../src/systems/DiceSkills';
 import { TransformState, type TransformStateHost } from '../src/systems/TransformState';
-import { chooseInfiltratorPlacement, clampDamageReduction, collectCombatStartAuras, combineDamageReduction, computeCombatStartBonus, executeActiveSkillEffects, executeRevengeSkillEffects, formatActiveSkillActionLabel, formatCombatAmount, formatCombatHealingActionLabel, formatCombatSkillLabel, formatCombatSkillTypeLabel, formatRicochetAggregationLabel, getCombatStartManaEffect, getMaxHealthHealAmount, resolveCombatEndHealAmount, resolveHealingFeedback, resolveMaxHealthGainCurrentHealth, MAX_DAMAGE_REDUCTION, resolvePlagueSpawn, resolveReviveStats } from '../src/systems/CombatSkills';
+import { applySkillAdjacencyConditions, chooseInfiltratorPlacement, clampDamageReduction, collectCombatStartAuras, combineDamageReduction, computeCombatStartBonus, executeActiveSkillEffects, executeCombatStartSkillEffects, executePassiveSkillEffects, executeRevengeSkillEffects, getCombatStartManaEffect, getMaxHealthHealAmount, isSkillBlockedByAdjacency, resolveCombatEndHealAmount, resolveHealingFeedback, resolveMaxHealthGainCurrentHealth, resolveMaxHpBasicAttackBonus, MAX_DAMAGE_REDUCTION, resolvePlagueSpawn, resolveReviveStats, resolveShieldGainAmount, selectFoeAreaTargets, selectHeatwaveTargets } from '../src/systems/CombatSkills';
+import { formatManaChargeDetails, splitActiveManaDrain, splitActiveManaGain } from '../src/systems/ActiveMana';
+import { CombanityReplacementTracker, COMBANITY_GAMEMODE, getCombanityCombo, isCombanityGamemode, isCombanitySummonDie, selectCombanityDice } from '../src/systems/gamemodes/Combanity';
+import { CLASSIC_GAMEMODE, isClassicGamemode } from '../src/systems/gamemodes/Classic';
+import { createDiceCardDraft, createDiceCardEnemyPick, DICECARD_GAMEMODE, getDiceCardModeDisplayName, isDiceCardGamemode } from '../src/systems/gamemodes/DiceCard';
+import { DUALITY_GAMEMODE, duplicateDualityDice, isDualityCopy, isDualityGamemode } from '../src/systems/gamemodes/Duality';
+import { getNecromancyLog, isNecromancyGamemode, isNecromancyInstance, NECROMANCY_GAMEMODE, resolveNecromancyTurn } from '../src/systems/gamemodes/Necromancy';
 import { SecureShuffleBag } from '../src/utils/RandomManager';
 import { DICE_STATUS_EFFECT_POOL } from '../src/types/game';
 import { StatusEffectStore, type StatusEffectHooks, type StatusEffectTick } from '../src/systems/StatusEffects';
@@ -62,6 +68,319 @@ const zombie: DiceDefinition = {
     }
   }]
 };
+
+test('mana charge feedback names each skill and respects the 3-skill grammar', () => {
+  assert.equal(formatManaChargeDetails([]), '');
+  assert.equal(
+    formatManaChargeDetails([{ title: 'Fireball', amount: 2 }]),
+    '2 mana on Fireball'
+  );
+  assert.equal(
+    formatManaChargeDetails([
+      { title: 'Fireball', amount: 2 },
+      { title: 'Shield', amount: 1 }
+    ]),
+    '2 mana on Fireball and 1 mana on Shield'
+  );
+  assert.equal(
+    formatManaChargeDetails([
+      { title: 'Fireball', amount: 1 },
+      { title: 'Shield', amount: 2 },
+      { title: 'Heal', amount: 3 }
+    ]),
+    '1 mana on Fireball, 2 mana on Shield and 3 mana on Heal'
+  );
+});
+
+test('Combanity only counts a summon spawned while a loadout replacement is available', () => {
+  const dice: Array<{
+    instanceId: string;
+    ownerId: 'player' | 'enemy';
+    zone: 'hand' | 'board' | 'eliminated';
+    isDestroyed: boolean;
+  }> = [
+    { instanceId: 'loadout-a', ownerId: 'player', zone: 'board', isDestroyed: false },
+    { instanceId: 'loadout-b', ownerId: 'player', zone: 'board', isDestroyed: false },
+    { instanceId: 'summon-before', ownerId: 'player', zone: 'board', isDestroyed: false },
+    { instanceId: 'summon-after', ownerId: 'player', zone: 'board', isDestroyed: false },
+    { instanceId: 'summon-second', ownerId: 'player', zone: 'board', isDestroyed: false }
+  ];
+  const tracker = new CombanityReplacementTracker(['loadout-a', 'loadout-b']);
+  const isSummoned = (die: (typeof dice)[number]) => die.instanceId.startsWith('summon-');
+
+  assert.equal(tracker.recordSummon('summon-before'), false);
+  assert.equal(tracker.isEligible('summon-before'), false);
+  dice[1]!.isDestroyed = true;
+  tracker.recordLoadoutDefeat('loadout-b');
+  assert.equal(tracker.isEligible('summon-before'), false);
+  assert.equal(tracker.recordSummon('summon-after'), true);
+  assert.equal(tracker.recordSummon('summon-second'), false);
+  assert.equal(tracker.isEligible('summon-second'), false);
+  assert.deepEqual(
+    selectCombanityDice(dice, 'player', isSummoned, (die) => tracker.isEligible(die.instanceId))
+      .map((die) => die.instanceId),
+    ['loadout-a', 'summon-after']
+  );
+
+  dice[0]!.isDestroyed = true;
+  tracker.recordLoadoutDefeat('loadout-a');
+  assert.equal(tracker.recordSummon('summon-second'), true);
+  assert.deepEqual(
+    selectCombanityDice(dice, 'player', isSummoned, (die) => tracker.isEligible(die.instanceId))
+      .map((die) => die.instanceId),
+    ['summon-after', 'summon-second']
+  );
+  tracker.recordLoadoutRevive('loadout-a');
+  assert.equal(tracker.isEligible('summon-second'), false);
+});
+
+test('Combanity reconnect excludes server-created summons from the loadout combo', () => {
+  const dice: Array<{
+    instanceId: string;
+    ownerId: 'player' | 'enemy';
+    zone: 'hand' | 'board' | 'eliminated';
+    isDestroyed: boolean;
+  }> = [
+    { instanceId: 'a-1', ownerId: 'player', zone: 'board', isDestroyed: false },
+    { instanceId: 'a-summon-14', ownerId: 'player', zone: 'board', isDestroyed: false },
+    { instanceId: 'a-plague-15', ownerId: 'player', zone: 'board', isDestroyed: false }
+  ];
+  const loadoutIds = dice
+    .filter((die) => !isCombanitySummonDie(die))
+    .map((die) => die.instanceId);
+  const tracker = new CombanityReplacementTracker(loadoutIds);
+  const pips = new Map([['a-1', 6], ['a-summon-14', 6], ['a-plague-15', 6]]);
+  const selected = selectCombanityDice(
+    dice,
+    'player',
+    isCombanitySummonDie,
+    (die) => tracker.isEligible(die.instanceId)
+  );
+
+  assert.deepEqual(loadoutIds, ['a-1']);
+  assert.deepEqual(selected.map((die) => die.instanceId), ['a-1']);
+  assert.equal(getCombanityCombo(selected.map((die) => pips.get(die.instanceId) ?? 1)).label, 'Classic');
+});
+
+test('area target selection excludes the attacker side', () => {
+  const source = {
+    instanceId: 'attacker',
+    ownerId: 'player',
+    zone: 'board',
+    isDestroyed: false,
+    gridPosition: { row: 2, col: 4 }
+  } as DiceInstanceState;
+  const ownInfiltrator = {
+    ...source,
+    instanceId: 'own-infiltrator',
+    gridPosition: { row: 2, col: 3 }
+  } as DiceInstanceState;
+  const enemy = {
+    ...source,
+    instanceId: 'enemy-target',
+    ownerId: 'enemy',
+    gridPosition: { row: 2, col: 0 }
+  } as DiceInstanceState;
+  const outOfRange = {
+    ...source,
+    instanceId: 'enemy-far',
+    ownerId: 'enemy',
+    gridPosition: { row: 0, col: 0 }
+  } as DiceInstanceState;
+
+  assert.deepEqual(
+    selectFoeAreaTargets('player', source, [ownInfiltrator, enemy, outOfRange], 1, () => 1)
+      .map((die) => die.instanceId),
+    ['enemy-target']
+  );
+});
+
+test('connected boards extend area, chain, and meteor targeting across the frontline seam', () => {
+  const boardSideForDie = (die: DiceInstanceState): 'player' | 'enemy' =>
+    die.instanceId === 'enemy-infiltrator' ? 'player' : die.ownerId;
+  const source: DiceInstanceState = {
+    instanceId: 'player-source', typeId: 'Source', ownerId: 'player', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 0, col: 4 }
+  };
+  const target: DiceInstanceState = {
+    instanceId: 'enemy-target', typeId: 'Target', ownerId: 'enemy', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 0 }
+  };
+  const crossBoard: DiceInstanceState = {
+    ...target, instanceId: 'enemy-infiltrator', gridPosition: { row: 2, col: 4 }
+  };
+  const farBoard: DiceInstanceState = {
+    ...target, instanceId: 'enemy-far', gridPosition: { row: 2, col: 2 }
+  };
+  const chainDefinition: DiceDefinition = {
+    typeId: 'Chain', title: 'Chain', attack: 10, health: 100, range: 6, rarity: 'Common', targetingMode: 'Nearest',
+    skills: [{
+      type: 'Passive', title: 'Chain', description: '',
+      modifiers: { hasChain: true, chainDamage: 10, chainRange: 1 }
+    }]
+  };
+
+  assert.equal(getConnectedBoardDistance(target, crossBoard, boardSideForDie), 1);
+  assert.deepEqual(
+    selectFoeAreaTargets('player', target, [target, crossBoard, farBoard], 1, () => 1, boardSideForDie)
+      .map((die) => die.instanceId),
+    ['enemy-infiltrator']
+  );
+  const chain = executePassiveSkillEffects(source, chainDefinition, 1, target, [target, crossBoard, farBoard], 1, undefined, () => 1, boardSideForDie);
+  assert.equal(chain.chainTarget?.instanceId, 'enemy-infiltrator');
+  assert.ok(getConnectedPlusPatternTiles({ boardSide: 'enemy', row: 2, col: 0 }).some((tile) =>
+    tile.boardSide === 'player' && tile.row === 2 && tile.col === 4
+  ));
+});
+
+test('heatwave pulses around the caster and catches adjacent foes on both boards', () => {
+  const boardSideForDie = (die: DiceInstanceState): 'player' | 'enemy' =>
+    die.instanceId === 'enemy-infiltrator' ? 'player' : die.ownerId;
+  const caster: DiceInstanceState = {
+    instanceId: 'player-caster', typeId: 'Caster', ownerId: 'player', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 4 }
+  };
+  const target: DiceInstanceState = {
+    instanceId: 'enemy-target', typeId: 'Target', ownerId: 'enemy', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 2 }
+  };
+  const casterAdjacent: DiceInstanceState = {
+    ...target, instanceId: 'enemy-infiltrator', gridPosition: { row: 1, col: 4 }
+  };
+  const nearTarget: DiceInstanceState = {
+    ...target, instanceId: 'enemy-near-target', gridPosition: { row: 2, col: 1 }
+  };
+
+  assert.deepEqual(
+    selectHeatwaveTargets(caster, [target, casterAdjacent, nearTarget], 1, () => 1, boardSideForDie)
+      .map((die) => die.instanceId),
+    ['enemy-infiltrator']
+  );
+
+  assert.deepEqual(
+    selectHeatwaveTargets(caster, [target, casterAdjacent, nearTarget], 2, () => 1, boardSideForDie)
+      .map((die) => die.instanceId),
+    ['enemy-infiltrator', 'enemy-near-target']
+  );
+});
+
+test('gamemode modules expose strict identity checks and shared Combanity combo semantics', () => {
+  assert.equal(isClassicGamemode(CLASSIC_GAMEMODE), true);
+  assert.equal(isClassicGamemode(null), false);
+  assert.equal(isCombanityGamemode(COMBANITY_GAMEMODE), true);
+  assert.equal(isCombanityGamemode('Classic'), false);
+  assert.equal(isDualityGamemode(DUALITY_GAMEMODE), true);
+  assert.equal(isDualityGamemode(null), false);
+  assert.equal(isNecromancyGamemode(NECROMANCY_GAMEMODE), true);
+  assert.equal(isNecromancyGamemode('DiceCard'), false);
+  assert.equal(isDiceCardGamemode(DICECARD_GAMEMODE), true);
+  assert.equal(isDiceCardGamemode(undefined), false);
+
+  assert.equal(getCombanityCombo([1, 1, 1, 2, 2]).label, 'Full House');
+  assert.equal(getCombanityCombo([1, 1, 1, 2, 2, 2]).label, 'Three-of-a-kind');
+  assert.equal(getCombanityCombo([1, 1, 1, 1, 1, 1]).label, 'Classic');
+});
+
+test('Dice Card gamemode owns draft timing and enemy auto-picks without owning card metadata', () => {
+  assert.equal(DICECARD_GAMEMODE, 'DiceCard');
+  assert.equal(isDiceCardGamemode(DICECARD_GAMEMODE), true);
+  assert.equal(getDiceCardModeDisplayName(), 'Dice Card');
+
+  const baseInput = {
+    turn: 2,
+    picksUsed: 0,
+    activeChallenge: null as string | null,
+    dice: [],
+    definitions: new Map(),
+    activeKeys: new Set<string>(),
+    drawRng: () => 0
+  };
+  const draft = createDiceCardDraft(baseInput);
+  assert.equal(draft?.rarity, 'Bronze');
+  assert.equal(draft?.playerOffer.length, 3);
+  const enemyCard = createDiceCardEnemyPick({
+    rarity: draft!.rarity,
+    activeChallenge: baseInput.activeChallenge,
+    dice: baseInput.dice,
+    definitions: baseInput.definitions,
+    activeKeys: baseInput.activeKeys,
+    drawRng: () => 0,
+    randomInt: () => 0
+  });
+  assert.equal(enemyCard?.rarity, 'Bronze');
+  const pickedKey = draft!.playerOffer[0]!.key;
+  const enemyAfterPick = createDiceCardEnemyPick({
+    rarity: draft!.rarity,
+    activeChallenge: baseInput.activeChallenge,
+    dice: baseInput.dice,
+    definitions: baseInput.definitions,
+    activeKeys: new Set([pickedKey]),
+    drawRng: () => 0,
+    randomInt: () => 0
+  });
+  assert.notEqual(enemyAfterPick?.key, pickedKey);
+
+  const dungeonDraft = createDiceCardDraft({ ...baseInput, activeChallenge: 'dungeon' });
+  assert.equal(dungeonDraft?.playerOffer.length, 3);
+  assert.equal(createDiceCardEnemyPick({
+    rarity: dungeonDraft!.rarity,
+    activeChallenge: 'dungeon',
+    dice: baseInput.dice,
+    definitions: baseInput.definitions,
+    activeKeys: baseInput.activeKeys,
+    drawRng: () => 0,
+    randomInt: () => 0
+  }), undefined);
+  assert.equal(createDiceCardDraft({ ...baseInput, turn: 1 }), null);
+  assert.equal(createDiceCardDraft({ ...baseInput, picksUsed: 1 }), null);
+});
+
+test('siphon heal history feedback names the die and formats actual health gained', () => {
+  assert.equal(formatSiphonHealLine('Deucifer', 60), 'Deucifer gains 60 health!');
+  assert.equal(formatSiphonHealLine('Deucifer', 1_234), 'Deucifer gains 1,234 health!');
+  assert.equal(formatSiphonHealLine('Deucifer', Number.NaN), 'Deucifer gains 0 health!');
+});
+
+test('Duality copies are hand copies with a stable suffix', () => {
+  const dice = [{ instanceId: 'player-Fire-1', ownerId: 'player' as const, zone: 'board' as const, gridPosition: { row: 1, col: 2 } }];
+  const duplicated = duplicateDualityDice(dice);
+  assert.deepEqual(duplicated.map((die) => die.instanceId), ['player-Fire-1', 'player-Fire-1:dual']);
+  assert.equal(duplicated[1]!.zone, 'hand');
+  assert.equal(duplicated[1]!.gridPosition, undefined);
+  assert.equal(isDualityCopy(duplicated[1]!.instanceId), true);
+});
+
+test('Necromancy revives a fallen die before conjuring a new one', () => {
+  const fallen: DiceInstanceState = {
+    instanceId: 'player-Fire-necro-1',
+    typeId: 'Fire',
+    ownerId: 'player',
+    zone: 'eliminated',
+    maxHealth: 10,
+    currentHealth: 0,
+    isDestroyed: true,
+    hasFinishedAttacking: true,
+    attacksRemaining: 0
+  };
+  const state: MatchBattleState = { turn: 2, combatPhase: 'idle', dice: [fallen] };
+  const result = resolveNecromancyTurn({
+    state,
+    activeChallenge: 'dungeon',
+    definitions: [],
+    getDefinition: () => ({ health: 10 } as DiceDefinition),
+    getClassLevel: () => 1,
+    applyClassProgress: (definition) => definition,
+    applyDungeonCardDefinitionForOwner: (definition) => definition,
+    randomInt: (min) => min,
+    now: 1
+  });
+  assert.deepEqual(result.revivedIds, ['player-Fire-necro-1']);
+  assert.deepEqual(result.summoned, []);
+  assert.equal(result.state.dice[0]!.isDestroyed, false);
+  assert.equal(result.state.dice[0]!.zone, 'hand');
+  assert.equal(isNecromancyInstance('player-Fire-necro-1'), true);
+  assert.equal(getNecromancyLog('dungeon'), 'Necromancy: a die has been revived or conjured for you.');
+});
 
 test('PvE plague keeps the defeated tile and rolled pips with a 30% current-health fill', () => {
   const spawn = resolvePlagueSpawn({
@@ -133,6 +452,25 @@ test('self-targeted healing labels display itself', () => {
   assert.equal(
     formatCombatHealingActionLabel(undefined, 'Druid', true),
     'Heals itself'
+  );
+});
+
+test('basic and skill healing logs share compact number formatting', () => {
+  assert.equal(
+    formatBasicHealActionLabel(
+      'Your',
+      'Druid',
+      'itself',
+      1_234,
+      false,
+      ' 2 times',
+      ' (Ricochet heals Ally for 1,000 health)'
+    ),
+    'Your Druid heals itself 2 times for 1,234 health (Ricochet heals Ally for 1,000 health)!'
+  );
+  assert.equal(
+    formatHealingActionDetail('Active', 'Allied Dice', false, 1_234, true),
+    'Active heals Allied Dice for 1,234 health (CRITICAL)!'
   );
 });
 
@@ -410,38 +748,56 @@ test('class benefits follow transform skills and locked descriptions can opt int
   assert.equal(locked, 'Has 10% avoidance.');
 });
 
-test('Dungeon windows run Tuesday-Wednesday and Saturday-Sunday in UTC', () => {
-  const tuesday = getDungeonEventWindow(new Date('2026-11-03T12:00:00.000Z'));
+test('Dungeon windows run Tuesday-Wednesday and Saturday-Sunday in UTC from the launch cycle', () => {
+  const preLaunch = getDungeonEventWindow(new Date('2026-11-03T12:00:00.000Z'));
+  assert.equal(preLaunch.active, false);
+  assert.equal(preLaunch.eventKey, '');
+  assert.equal(preLaunch.cycle, 0);
+  assert.equal(preLaunch.nextStartsAt, Date.UTC(2026, 10, 10));
+
+  const tuesday = getDungeonEventWindow(new Date('2026-11-10T12:00:00.000Z'));
   assert.equal(tuesday.active, true);
   assert.equal(tuesday.label, 'TUE–WED');
-  assert.equal(tuesday.eventKey, '2026-11-03');
-  assert.equal(tuesday.startsAt, Date.UTC(2026, 10, 3));
-  assert.equal(tuesday.endsAt, Date.UTC(2026, 10, 5));
-  assert.equal(tuesday.nextStartsAt, Date.UTC(2026, 10, 7));
+  assert.equal(tuesday.eventKey, '2026-11-10');
+  assert.equal(tuesday.cycle, 0);
+  assert.equal(tuesday.startsAt, Date.UTC(2026, 10, 10));
+  assert.equal(tuesday.endsAt, Date.UTC(2026, 10, 12));
+  assert.equal(tuesday.nextStartsAt, Date.UTC(2026, 10, 14));
 
-  const wednesday = getDungeonEventWindow(new Date('2026-11-04T23:59:59.000Z'));
+  const wednesday = getDungeonEventWindow(new Date('2026-11-11T23:59:59.000Z'));
   assert.equal(wednesday.active, true);
-  assert.equal(wednesday.eventKey, '2026-11-03');
-  assert.equal(wednesday.nextStartsAt, Date.UTC(2026, 10, 7));
+  assert.equal(wednesday.eventKey, '2026-11-10');
+  assert.equal(wednesday.cycle, 0);
+  assert.equal(wednesday.nextStartsAt, Date.UTC(2026, 10, 14));
 
-  const thursday = getDungeonEventWindow(new Date('2026-11-05T00:00:00.000Z'));
+  const thursday = getDungeonEventWindow(new Date('2026-11-12T00:00:00.000Z'));
   assert.equal(thursday.active, false);
   assert.equal(thursday.eventKey, '');
-  assert.equal(thursday.nextStartsAt, Date.UTC(2026, 10, 7));
+  assert.equal(thursday.cycle, 1);
+  assert.equal(thursday.nextStartsAt, Date.UTC(2026, 10, 14));
 
-  const saturday = getDungeonEventWindow(new Date('2026-11-07T12:00:00.000Z'));
+  const saturday = getDungeonEventWindow(new Date('2026-11-14T12:00:00.000Z'));
   assert.equal(saturday.active, true);
   assert.equal(saturday.label, 'SAT–SUN');
-  assert.equal(saturday.nextStartsAt, Date.UTC(2026, 10, 10));
+  assert.equal(saturday.cycle, 1);
+  assert.equal(saturday.nextStartsAt, Date.UTC(2026, 10, 17));
 
-  const sunday = getDungeonEventWindow(new Date('2026-11-08T12:00:00.000Z'));
+  const sunday = getDungeonEventWindow(new Date('2026-11-15T12:00:00.000Z'));
   assert.equal(sunday.active, true);
-  assert.equal(sunday.eventKey, '2026-11-07');
-  assert.equal(sunday.nextStartsAt, Date.UTC(2026, 10, 10));
+  assert.equal(sunday.eventKey, '2026-11-14');
+  assert.equal(sunday.cycle, 1);
+  assert.equal(sunday.nextStartsAt, Date.UTC(2026, 10, 17));
 
-  const monday = getDungeonEventWindow(new Date('2026-11-09T00:00:00.000Z'));
+  const monday = getDungeonEventWindow(new Date('2026-11-16T00:00:00.000Z'));
   assert.equal(monday.active, false);
-  assert.equal(monday.nextStartsAt, Date.UTC(2026, 10, 10));
+  assert.equal(monday.nextStartsAt, Date.UTC(2026, 10, 17));
+  assert.equal(monday.cycle, 2);
+
+  const current = getDungeonEventWindow(new Date('2026-11-24T12:00:00.000Z'));
+  assert.equal(current.active, true);
+  assert.equal(current.eventKey, '2026-11-24');
+  assert.equal(current.cycle, 4);
+  assert.equal(current.nextStartsAt, Date.UTC(2026, 10, 28));
 });
 
 test('Dungeon waves add mini-bosses and bounded minion recruitment', () => {
@@ -1021,6 +1377,7 @@ test('Client fixes stay wired through their shared pipelines and turn snapshots'
   const animation = readFileSync('src/utils/AnimationManager.ts', 'utf8');
   const audio = readFileSync('src/utils/AudioManager.ts', 'utf8');
   const skills = readFileSync('src/systems/CombatSkills.ts', 'utf8');
+  const arenaHud = readFileSync('src/systems/ArenaHud.ts', 'utf8');
   const dungeonStore = readFileSync('src/systems/DungeonStore.ts', 'utf8');
 
   // Arrayed SFX must rotate through one non-repeating bag, not play every file at once.
@@ -1039,12 +1396,24 @@ test('Client fixes stay wired through their shared pipelines and turn snapshots'
     assert.ok(arena.includes(call), `${call} should remain routed through AnimationManager`);
   }
 
-  // Critical values must use the one formatting pipeline.
-  assert.ok(skills.includes('export function formatCombatAmount('));
+  // Critical values and key combat logs must use the ArenaHud formatting pipeline.
+  assert.ok(arenaHud.includes('export function formatCombatAmount('));
+  assert.ok(arenaHud.includes('export function formatBasicHealActionLabel('));
   assert.ok(arena.includes('formatCombatAmount('));
   assert.ok(!arena.includes('criticalSuffix'));
   assert.ok(arena.includes('this.showHealText(target, healing.total'));
   assert.ok(arena.includes('this.summonedByInstance.set(instanceId, attacker.instanceId);'));
+
+  // Every shield path applies the support and Dungeon Dice Attack multipliers exactly once.
+  assert.ok(arena.includes('resolveShieldGainAmount(onDamagedResult.shieldGain, {'));
+  assert.ok(arena.includes('supportMultiplier: this.getSkillSupportMultiplier(targetDie)'));
+  assert.ok(arena.includes('damageMultiplier: this.getDungeonCardAttackMultiplier(targetDie)'));
+  assert.ok(arena.includes('supportMultiplier: this.getSkillSupportMultiplier(after)'));
+  assert.ok(arena.includes('damageMultiplier: this.getDungeonCardAttackMultiplier(after)'));
+  assert.ok(arena.includes('resolveShieldGainAmount(result.shieldGain, {'));
+  assert.ok(arena.includes('supportMultiplier: this.getSkillSupportMultiplier(attacker)'));
+  assert.ok(arena.includes('damageMultiplier: this.getDungeonCardAttackMultiplier(attacker)'));
+  assert.ok(!arena.includes('getShieldGainMultiplier'));
 
   // Ricochet details report every affected die and never repeat the primary heal.
   assert.ok(arena.includes('Ricochet damages'));
@@ -1079,6 +1448,11 @@ test('Client fixes stay wired through their shared pipelines and turn snapshots'
   assert.ok(create.indexOf('if (!this.multiplayer.configured)') < create.indexOf('this.openMultiplayerLobbyWaitModal()'));
 
   // Dungeon checkpoints happen once per completed turn, not on every enemy kill.
+  // Legacy runs without a session seed must keep the old encounter for their current wave
+  // so their saved enemy board still matches, then roll one before saving the next wave.
+  assert.ok(arena.includes('this.dungeonSessionSeed = normalizeDungeonSessionSeed(activeRun.sessionSeed);'));
+  assert.equal((arena.match(/ensureDungeonSessionSeed\(this\.dungeonSessionSeed/g) ?? []).length, 2);
+
   const killStart = arena.indexOf('private recordDungeonCardKill(');
   const killEnd = arena.indexOf('private setupGridDropZones(', killStart);
   assert.ok(killStart >= 0 && killEnd > killStart);
@@ -1114,10 +1488,11 @@ test('Dungeon first-strike attacks inherit projectile and rapid-fire shots', () 
   assert.deepEqual(getExecutionRhythmBoost({ remaining: Number.NaN, damageMultiplier: 5 }), { multiplier: 1, consume: false });
 });
 
-test('Dungeon enemy loadouts are seeded per wave and duplicate past wave 20', () => {
+test('Dungeon enemy loadouts are seeded per session, vary across sessions, and duplicate past wave 20', () => {
   const pool = ['Fire', 'Ice', 'Wind', 'Electric', 'Time', 'Battery'];
   const input = {
     eventKey: '2026-11-03',
+    sessionSeed: 'session-alpha',
     wave: 12,
     count: 5,
     poolTypeIds: pool,
@@ -1126,6 +1501,11 @@ test('Dungeon enemy loadouts are seeded per wave and duplicate past wave 20', ()
   };
   const first = pickDungeonEnemyTypeIds(input);
   assert.deepEqual(pickDungeonEnemyTypeIds(input), first);
+  assert.notDeepEqual(pickDungeonEnemyTypeIds({ ...input, sessionSeed: 'session-beta' }), first);
+  assert.equal(resolveDungeonEncounterSeed(input.eventKey), input.eventKey);
+  assert.equal(resolveDungeonEncounterSeed(input.eventKey, '  session-alpha  '), `${input.eventKey}:session-alpha`);
+  assert.equal(resolveDungeonEncounterSeed(input.eventKey, '   '), input.eventKey);
+  assert.deepEqual(pickDungeonEnemyTypeIds({ ...input, sessionSeed: undefined }), pickDungeonEnemyTypeIds({ ...input, sessionSeed: undefined }));
   assert.equal(first.length, 5);
   assert.equal(new Set(first).size, first.length);
   assert.equal(first.every((typeId) => pool.includes(typeId)), true);
@@ -1149,6 +1529,13 @@ test('Dungeon enemy loadouts are seeded per wave and duplicate past wave 20', ()
   }), {});
   assert.equal(Object.values(copies).every((count) => count <= DUNGEON_ENEMY_DUPLICATE_COPY_CAP), true);
   assert.deepEqual(pickDungeonEnemyTypeIds({ ...input, wave: DUNGEON_ENEMY_DUPLICATE_START_WAVE + 1, count: 6, poolTypeIds: ['Fire', 'Ice'] }), duplicateWave);
+
+  const sessionBoss = getDungeonWaveSpec(10, input.eventKey, 'session-alpha');
+  assert.deepEqual(getDungeonWaveSpec(10, input.eventKey, 'session-alpha'), sessionBoss);
+  const sessionBosses = ['session-alpha', 'session-beta', 'session-gamma', 'session-delta'].map((sessionSeed) =>
+    getDungeonWaveSpec(10, input.eventKey, sessionSeed).boss
+  );
+  assert.ok(new Set(sessionBosses).size >= 2);
 });
 
 test('Dungeon seeded placement and pip rolls replay from the wave seed', () => {
@@ -1338,6 +1725,7 @@ test('Dungeon run save keeps the fixed loadout and card shuffle state across res
     },
     config: { randomMode: true, randomizeLoadout: false, useLevelling: true },
     loadout: [{ typeId: 'Fire', classLevel: 3, talentIndex: null }, { typeId: 'Ice', classLevel: 2, talentIndex: 1 }],
+    sessionSeed: '  session-alpha  ',
     savedAt: 5
   });
   assert.ok(run);
@@ -1345,7 +1733,65 @@ test('Dungeon run save keeps the fixed loadout and card shuffle state across res
   assert.equal(run.carryover?.dungeonCards?.shufflesUsed, 1);
   assert.equal(run.carryover?.dungeonCards?.lastShuffleTurn, 4);
   assert.equal(run.carryover?.dungeonCards?.pendingDraws, 2);
+  assert.equal(run.sessionSeed, 'session-alpha');
   assert.equal(normalizeDungeonRun(run)?.loadout?.length, 2);
+  assert.equal(normalizeDungeonRun(run)?.sessionSeed, 'session-alpha');
+  assert.equal(normalizeDungeonRun({ ...run, sessionSeed: undefined })?.sessionSeed, undefined);
+});
+
+test('Seedless pre-0.9.2 Dungeon saves keep the current event encounter and persist a seed for the next wave', () => {
+  const eventKey = '2026-11-03';
+  const legacyRun = normalizeDungeonRun({
+    eventKey,
+    wave: 10,
+    carryover: {
+      turn: 6,
+      dice: [{
+        instanceId: 'player-Fire-1',
+        typeId: 'Fire',
+        currentHealth: 55,
+        maxHealth: 100,
+        isDestroyed: false,
+        mana: 0,
+        activeMana: [],
+        statuses: {}
+      }]
+    },
+    config: { randomMode: true, randomizeLoadout: false, useLevelling: true },
+    savedAt: 123
+  });
+  assert.ok(legacyRun);
+  assert.equal(legacyRun.sessionSeed, undefined);
+
+  const resumedSessionSeed = normalizeDungeonSessionSeed(legacyRun.sessionSeed);
+  assert.equal(resumedSessionSeed, '');
+  assert.equal(resolveDungeonEncounterSeed(eventKey, resumedSessionSeed), eventKey);
+  assert.deepEqual(
+    getDungeonWaveSpec(legacyRun.wave, eventKey, resumedSessionSeed),
+    getDungeonWaveSpec(legacyRun.wave, eventKey)
+  );
+  const pool = ['Fire', 'Ice', 'Wind', 'Electric', 'Time'];
+  assert.deepEqual(
+    pickDungeonEnemyTypeIds({ eventKey, sessionSeed: resumedSessionSeed, wave: legacyRun.wave, count: 5, poolTypeIds: pool }),
+    pickDungeonEnemyTypeIds({ eventKey, wave: legacyRun.wave, count: 5, poolTypeIds: pool })
+  );
+
+  let generated = 0;
+  const nextSessionSeed = ensureDungeonSessionSeed(resumedSessionSeed, () => `session-${++generated}`);
+  assert.equal(nextSessionSeed, 'session-1');
+  assert.equal(generated, 1);
+  assert.equal(resolveDungeonEncounterSeed(eventKey, nextSessionSeed), `${eventKey}:session-1`);
+
+  const nextRun = normalizeDungeonRun({
+    ...legacyRun,
+    wave: legacyRun.wave + 1,
+    sessionSeed: nextSessionSeed,
+    savedAt: 456
+  });
+  assert.ok(nextRun);
+  assert.equal(nextRun.sessionSeed, 'session-1');
+  assert.equal(normalizeDungeonRun(nextRun)?.sessionSeed, 'session-1');
+  assert.equal(ensureDungeonSessionSeed(nextRun.sessionSeed, () => 'must-not-replace'), 'session-1');
 });
 
 test('Dungeon two-wave save, resume, carryover, and result flow', () => {
@@ -1453,35 +1899,57 @@ test('boss class scaling is not capped at class 15', () => {
   assert.ok(getBossClassMultiplier(20) > getBossClassMultiplier(15));
 });
 
+test('Combat log critical colour follows the resource token instead of a Healing Dice name', () => {
+  const kindFor = (entry: string) => getCombatLogCriticalKind(entry, entry.indexOf('CRITICAL'));
+  assert.equal(kindFor('Enemy Healing Dice attacks your Fire Dice for 1,250 damage (CRITICAL)'), 'damage');
+  assert.equal(kindFor('Enemy Healing Dice heals itself for 1,250 health (CRITICAL)'), 'healing');
+  assert.equal(kindFor('Enemy Healing Dice heals for 2,500 total healing (CRITICAL)'), 'healing');
+  assert.equal(kindFor('Your Druid Dice heals for 900 (CRITICAL)'), 'healing');
+  assert.equal(kindFor('Enemy Healing Dice strikes back (CRITICAL)'), 'damage');
+});
+
 test('Info popup attack includes card damage multipliers and flat bonuses', () => {
   assert.equal(applyStatModifiers(100, 1, 25, 1.5), 188);
   assert.equal(applyStatModifiers(100, 1, 0, 2), 200);
   assert.equal(applyStatModifiers(Number.NaN, 1, Number.NaN, Number.NaN), 1);
 });
 
-test('Dungeon modifiers start with Classic and stay deterministic afterwards', () => {
+test('Weekday Dungeons stay Classic while weekends roll a non-Classic modifier', () => {
   assert.equal(getDungeonModifier(DUNGEON_FIRST_EVENT_KEY), 'Classic');
   assert.equal(getDungeonModifier('2026-11-02'), 'Classic');
-  const futureKeys = ['2026-11-07', '2026-11-10', '2026-11-14', '2026-11-17', '2026-11-21', '2026-11-24'];
-  const picks = futureKeys.map((key) => getDungeonModifier(key));
-  picks.forEach((modifier) => assert.ok(DUNGEON_MODIFIERS.includes(modifier)));
-  assert.deepEqual(futureKeys.map((key) => getDungeonModifier(key)), picks);
-  assert.ok(new Set(picks).size >= 3);
+  ['2026-11-10', '2026-11-17', '2026-11-24'].forEach((key) => assert.equal(getDungeonModifier(key), 'Classic'));
+  const weekendKeys = ['2026-11-14', '2026-11-15', '2026-11-21', '2026-11-22', '2026-11-28'];
+  const picks = weekendKeys.map((key) => getDungeonModifier(key));
+  picks.forEach((modifier) => {
+    assert.ok(DUNGEON_MODIFIERS.includes(modifier));
+    assert.ok(DUNGEON_WEEKEND_MODIFIERS.includes(modifier));
+    assert.notEqual(modifier, 'Classic');
+  });
+  assert.deepEqual(weekendKeys.map((key) => getDungeonModifier(key)), picks);
+  assert.ok(new Set(picks).size >= 2);
 });
 
-test('Dungeon dev override forces active cycles with deterministic refreshed keys', () => {
-  const now = new Date('2026-11-04T12:00:00Z');
+test('Dungeon dev override previews the real event cycle', () => {
+  const now = new Date('2026-11-24T12:00:00Z');
   const forced = getDungeonEventWindow(now, { forceActive: true });
   assert.equal(forced.active, true);
   assert.equal(forced.eventKey, DUNGEON_FIRST_EVENT_KEY);
+  assert.equal(forced.cycle, 0);
   assert.equal(forced.label, 'DEV EVENT');
   assert.equal(forced.endsAt, null);
 
   const cycled = getDungeonEventWindow(now, { forceActive: true, cycle: 2.9 });
   assert.equal(cycled.active, true);
-  assert.equal(cycled.eventKey, `${DUNGEON_FIRST_EVENT_KEY}:dev:2`);
+  assert.equal(cycled.eventKey, '2026-11-17');
+  assert.equal(cycled.cycle, 2);
+  assert.equal(cycled.nextStartsAt, Date.UTC(2026, 10, 21));
   assert.equal(getDungeonEventWindow(now, { forceActive: true, cycle: 2 }).eventKey, cycled.eventKey);
   assert.ok(DUNGEON_MODIFIERS.includes(getDungeonModifier(cycled.eventKey)));
+
+  const realCycle = getDungeonEventWindow(new Date('2026-11-17T12:00:00Z'));
+  assert.equal(realCycle.eventKey, cycled.eventKey);
+  assert.equal(realCycle.cycle, cycled.cycle);
+  assert.equal(getDungeonModifier(realCycle.eventKey), getDungeonModifier(cycled.eventKey));
 });
 
 test('Dungeon wave carryover advances the turn and keeps card, growth, and summon state', () => {
@@ -1995,7 +2463,8 @@ test('Dice-exclusive dungeon cards apply their skill overlays and runtime values
   const soulState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Soul Fest', 'Epic', 'Soul'));
   assert.equal(getDungeonCardEffects(soulState, 'Soul').soulBonusMultiplier, 1.5);
   const zombieState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Undead Fitting', 'Epic', 'Zombie'));
-  assert.equal(getDungeonCardEffects(zombieState, 'Zombie').undeadHealthRate, 0.75);
+  const zombieEffects = getDungeonCardEffects(zombieState, 'Zombie');
+  assert.equal(zombieEffects.skillOverlays.find((overlay) => overlay.title === 'Zombie Pandemic')?.modifiers?.plaguedDieHealth, 0.75);
 
   const attacker: DiceInstanceState = {
     instanceId: 'player-Ice-1', typeId: 'Ice', ownerId: 'player', zone: 'board',
@@ -2149,13 +2618,14 @@ test('Dungeon Card skill descriptions reflect modified behavior', () => {
     modifiers: { allyManaGain: 1 }
   };
   const batteryDefinition = applyDungeonCardStats(makeDie('Battery', batterySkill), getDungeonCardEffects(batteryState, 'Battery'));
-  assert.match(getClassScaledSkillDescription(batteryDefinition, batteryDefinition.skills[0]), /additional mana to all allies/);
+  assert.equal(batteryDefinition.skills[0]?.modifiers?.allyManaGain, 3);
+  assert.match(getClassScaledSkillDescription(batteryDefinition, batteryDefinition.skills[0]), /\+3 mana/);
   let stackedBatteryState = batteryState;
   stackedBatteryState = pickDungeonCard(stackedBatteryState, createDungeonCard('Infinite Cycling', 'Rare', 'Battery'));
-  const stackedBatteryDefinition = applyDungeonCardStats(batteryDefinition, getDungeonCardEffects(stackedBatteryState, 'Battery'));
+  const stackedBatteryDefinition = applyDungeonCardStats(makeDie('Battery', batterySkill), getDungeonCardEffects(stackedBatteryState, 'Battery'));
   const stackedBatteryText = getClassScaledSkillDescription(stackedBatteryDefinition, stackedBatteryDefinition.skills[0]);
-  assert.match(stackedBatteryText, /\+3 additional mana to all allies/);
-  assert.doesNotMatch(stackedBatteryText, /\+2 additional mana to all allies/);
+  assert.match(stackedBatteryText, /\+4 mana/);
+  assert.doesNotMatch(stackedBatteryText, /\+3 mana/);
 
   const galeState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Feel The Gale', 'Rare', 'Wind'));
   const galeSkill: DiceSkillDefinition = {
@@ -2180,6 +2650,439 @@ test('Dungeon Card skill descriptions reflect modified behavior', () => {
   };
   const timeDownDefinition = applyDungeonCardStats(makeDie('Time', timeDownSkill), getDungeonCardEffects(timeDownState, 'Time'));
   assert.match(getClassScaledSkillDescription(timeDownDefinition, timeDownDefinition.skills[0]), /lose 3 attack counts/);
+});
+
+test('new dice-exclusive dungeon cards use their authored copy and restrictions', () => {
+  const flame = createDungeonCard('Flame Strike', 'Common', 'Fire');
+  assert.equal(
+    getDungeonCardDescription(flame, 'Fire Dice'),
+    'Grants "Flame Strike" active skill that lets the die whip out a lash of flame, causing 300% of its basic attack to all foes caught by it.'
+  );
+  assert.equal(getDungeonCardMaxStacks(flame), 1);
+  assert.equal(canAddDungeonCard(createDungeonCardState(), flame), true);
+  assert.equal(canAddDungeonCard(createDungeonCardState(), createDungeonCard('Flame Strike', 'Common', 'Ice')), false);
+
+  const sneaky = createDungeonCard('Sneaky Smug', 'Rare', 'Assassin');
+  assert.equal(getDungeonCardDescription(sneaky, 'Assassin Dice'), 'Striking a foe whilst infiltrating also stuns them for 2 turns!');
+  assert.equal(getDungeonCardMaxStacks(sneaky), 1);
+
+  const fractureCommon = createDungeonCard('Fractural Stacking', 'Common', 'Crack');
+  const fractureRare = createDungeonCard('Fractural Stacking', 'Rare', 'Crack');
+  assert.equal(getDungeonCardDescription(fractureCommon, 'Crack Dice'), 'Can apply 1 additional status stack(s) on the same foe at maximum.');
+  assert.equal(getDungeonCardDescription(fractureRare, 'Crack Dice'), 'Can apply 2 additional status stack(s) on the same foe at maximum.');
+  assert.equal(getDungeonCardMaxStacks(fractureCommon), DUNGEON_CARD_MAX_STACKS);
+  let fractureState = createDungeonCardState();
+  for (let index = 0; index < DUNGEON_CARD_MAX_STACKS; index += 1) {
+    assert.equal(canAddDungeonCard(fractureState, fractureCommon), true);
+    fractureState = pickDungeonCard(fractureState, fractureCommon);
+  }
+  assert.equal(canAddDungeonCard(fractureState, fractureRare), true);
+
+  const melody = createDungeonCard('Moisturising Melody', 'Epic', 'Reverse');
+  assert.equal(
+    getDungeonCardDescription(melody, 'Reverse Dice'),
+    "Reverse Dice's tunes bring up the hype in town, and continues to keep going in party anthem!"
+  );
+  const dominion = createDungeonCard('Awakened Dominion', 'Epic', 'Solitude');
+  assert.equal(getDungeonCardDescription(dominion, 'Solitude Dice'), 'Solitude Dice no longer loses its effect while next to allies.');
+  const gasGiant = createDungeonCard('Gas Giant', 'Legendary', 'Solar');
+  assert.equal(
+    getDungeonCardDescription(gasGiant, 'Solar Dice'),
+    'Solar Dice causes severe pain and suffering to foes in its Solar Form, inflicting strong ignition every attack!'
+  );
+  const entrapped = createDungeonCard('Entrapped Heat', 'Epic', 'Solar');
+  assert.equal(getDungeonCardDescription(entrapped, 'Solar Dice'), 'Solar Dice retains the Solar Form for an additional turn.');
+  assert.equal(getDungeonCardMaxStacks(gasGiant), 1);
+  assert.equal(canAddDungeonCard(createDungeonCardState(), gasGiant), true);
+  assert.equal(canAddDungeonCard(createDungeonCardState(), createDungeonCard('Gas Giant', 'Legendary', 'Fire')), false);
+});
+
+test('new Fire, Assassin, Crack, Reverse and Solitude cards apply their runtime effects', () => {
+  const makeCardDie = (typeId: string, skills: DiceSkillDefinition[]): DiceDefinition => ({
+    typeId, title: `${typeId} Dice`, attack: 10, health: 100, range: 4, rarity: 'Common', targetingMode: 'Nearest', skills
+  });
+  const fireState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Flame Strike', 'Common', 'Fire'));
+  const fireEffects = getDungeonCardEffects(fireState, 'Fire');
+  assert.equal(fireEffects.grantedSkills[0]?.title, DUNGEON_FLAME_STRIKE_SKILL.title);
+  const fireDefinition = applyDungeonCardStats(makeCardDie('Fire', [{
+    type: 'Passive', title: 'Ignition', description: '', modifiers: { statusEffect: 'ignition', statusDuration: 1, ignitionRate: 0.05 }
+  }]), fireEffects);
+  const flame = fireDefinition.skills.find((skill) => skill.title === 'Flame Strike');
+  assert.ok(flame);
+  assert.equal(flame?.modifiers?.skillDamageRate, 3);
+  assert.equal(flame?.modifiers?.splashDamageRate, 3);
+  assert.equal(flame?.manaNeeded, DUNGEON_FLAME_STRIKE_SKILL.manaNeeded);
+  assert.match(getClassScaledSkillDescription(fireDefinition, flame!), /300% of its basic attack/);
+  const attacker: DiceInstanceState = {
+    instanceId: 'player-Fire-1', typeId: 'Fire', ownerId: 'player', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 1 }
+  };
+  const target: DiceInstanceState = {
+    instanceId: 'enemy-Ice-1', typeId: 'Ice', ownerId: 'enemy', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 2 }
+  };
+  const active = executeActiveSkillEffects(attacker, fireDefinition, 1, target, 6, {
+    key: 'Flame Strike:1', title: 'Flame Strike', manaNeeded: DUNGEON_FLAME_STRIKE_SKILL.manaNeeded ?? 6, skillIndex: 1
+  });
+  assert.equal(active.directDamage?.damage, 30);
+  assert.equal(active.activeSplashDamageAmount, 30);
+
+  const assassinState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Sneaky Smug', 'Rare', 'Assassin'));
+  const assassinEffects = getDungeonCardEffects(assassinState, 'Assassin');
+  const assassinDefinition = applyDungeonCardStats(makeCardDie('Assassin', [{
+    type: 'CombatStart', title: 'Backline Breach', description: 'Teleports to a nearby free tile by the furthest enemy on the opposite board and strikes first while hidden.',
+    modifiers: { teleportRange: -1, isInfiltrator: true, strikeFirst: true }
+  }]), assassinEffects);
+  const assassinMeta = getRuntimeSkillMetaForTrigger(assassinDefinition, 'CombatStart');
+  assert.equal(assassinMeta.infiltrationFirstHitStatus, 'stun');
+  assert.equal(getStatusEffectDuration(assassinMeta, 'stun'), 2);
+  assert.match(getClassScaledSkillDescription(assassinDefinition, assassinDefinition.skills[0]), /also stuns them for 2 turns/);
+
+  let crackState = createDungeonCardState();
+  crackState = pickDungeonCard(crackState, createDungeonCard('Fractural Stacking', 'Common', 'Crack'));
+  crackState = pickDungeonCard(crackState, createDungeonCard('Fractural Stacking', 'Common', 'Crack'));
+  const crackEffects = getDungeonCardEffects(crackState, 'Crack');
+  const crackDefinition = applyDungeonCardStats(makeCardDie('Crack', [{
+    type: 'Active', title: 'Loose Defence', description: 'Apply {armorReduction} armour reduction to the target for {statusDuration} turns and deal {skillDamage} damage.',
+    manaNeeded: 5, modifiers: { skillDamage: 60, statusDuration: 2, armorReduction: 0.2, statusEffect: 'fracture' }
+  }]), crackEffects);
+  assert.equal(crackDefinition.skills[0]?.modifiers?.maxStacks, 3);
+  assert.match(getClassScaledSkillDescription(crackDefinition, crackDefinition.skills[0]), /Can apply 2 additional status stack\(s\) on the same foe at maximum/);
+  const crackActive = executeActiveSkillEffects(attacker, crackDefinition, 1, target, 5, {
+    key: 'Loose Defence:0', title: 'Loose Defence', manaNeeded: 5, skillIndex: 0
+  });
+  assert.equal(crackActive.statusApplications?.[0]?.maxStacks, 3);
+
+  const reverseState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Moisturising Melody', 'Epic', 'Reverse'));
+  const reverseDefinition = applyDungeonCardStats(makeCardDie('Reverse', [{
+    type: 'Passive', title: 'Awakening Melody', description: 'Can swap pip counts with a different placed die before combat. Triggers once per turn.',
+    modifiers: { canReversePips: true, reverseLimit: 1, reverseCooldown: 1 }
+  }]), getDungeonCardEffects(reverseState, 'Reverse'));
+  assert.equal(getRuntimeSkillMeta(reverseDefinition).reverseLimit, -1);
+  assert.match(getClassScaledSkillDescription(reverseDefinition, reverseDefinition.skills[0]), /without a use limit/);
+
+  const solitudeState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Awakened Dominion', 'Epic', 'Solitude'));
+  const solitudeDefinition = applyDungeonCardStats(makeCardDie('Solitude', [{
+    type: 'Passive', title: 'Lonely Dominion', description: "When no ally is adjacent to this dice, basic attacks deal bonus damage equal to {targetMaxHpBonusRate} of the target's max HP.",
+    modifiers: { targetMaxHpBonusRate: 0.07, checkForAdjacentAllies: true }
+  }]), getDungeonCardEffects(solitudeState, 'Solitude'));
+  assert.equal(getRuntimeSkillMeta(solitudeDefinition).checkForAdjacentAllies, false);
+  assert.match(getClassScaledSkillDescription(solitudeDefinition, solitudeDefinition.skills[0]), /even while adjacent to allies/);
+  const solitudeAttacker: DiceInstanceState = {
+    instanceId: 'player-Solitude-1', typeId: 'Solitude', ownerId: 'player', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 1 }
+  };
+  const solitudeTarget: DiceInstanceState = {
+    instanceId: 'enemy-Fire-1', typeId: 'Fire', ownerId: 'enemy', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 2 }
+  };
+  assert.equal(resolveDamage(solitudeAttacker, solitudeTarget, new Map([['Solitude', solitudeDefinition]]), solitudeDefinition), 10);
+  assert.equal(resolveMaxHpBasicAttackBonus(getRuntimeSkillMeta(solitudeDefinition), 100, false, true, false), 7);
+});
+
+test('adjacency conditions block only the flagged skill slot across active, passive and combat-start effects', () => {
+  const makeDefinition = (skills: DiceSkillDefinition[]): DiceDefinition => ({
+    typeId: 'Conditional', title: 'Conditional Dice', attack: 10, health: 100, range: 4, rarity: 'Common', targetingMode: 'Nearest', skills
+  });
+  const attacker: DiceInstanceState = {
+    instanceId: 'player-Conditional-1', typeId: 'Conditional', ownerId: 'player', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 2 }
+  };
+  const target: DiceInstanceState = {
+    instanceId: 'enemy-Target-1', typeId: 'Target', ownerId: 'enemy', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 3 }
+  };
+  const nearby: DiceInstanceState = {
+    instanceId: 'enemy-Target-2', typeId: 'Target', ownerId: 'enemy', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 3, col: 3 }
+  };
+  const blockedContext = { hasAdjacentAlly: true, hasAdjacentFoe: false };
+  const openContext = { hasAdjacentAlly: false, hasAdjacentFoe: false };
+
+  const activeDefinition = makeDefinition([
+    { type: 'Active', title: 'Flagged Active', description: '', manaNeeded: 5, modifiers: { checkForAdjacentAllies: true, skillDamage: 20, hasChain: true, hasSplash: true, splashDamage: 5 } },
+    { type: 'Active', title: 'Unaffected Active', description: '', manaNeeded: 5, modifiers: { skillDamage: 30 } }
+  ]);
+  const blockedActiveDefinition = applySkillAdjacencyConditions(activeDefinition, blockedContext);
+  const flaggedActive = executeActiveSkillEffects(attacker, blockedActiveDefinition, 1, target, 5, { key: 'Flagged Active:0', title: 'Flagged Active', manaNeeded: 5, skillIndex: 0 });
+  assert.equal(flaggedActive.directDamage, undefined);
+  assert.equal(flaggedActive.activeSplashDamageAmount, undefined);
+  assert.equal(flaggedActive.chainTarget, undefined);
+  const unaffectedActive = executeActiveSkillEffects(attacker, blockedActiveDefinition, 1, target, 5, { key: 'Unaffected Active:1', title: 'Unaffected Active', manaNeeded: 5, skillIndex: 1 });
+  assert.equal(unaffectedActive.directDamage?.damage, 30);
+  const openActiveDefinition = applySkillAdjacencyConditions(activeDefinition, openContext);
+  const openActive = executeActiveSkillEffects(attacker, openActiveDefinition, 1, target, 5, { key: 'Flagged Active:0', title: 'Flagged Active', manaNeeded: 5, skillIndex: 0 });
+  assert.equal(openActive.directDamage?.damage, 20);
+  assert.equal(openActive.activeSplashDamageAmount, 5);
+  assert.equal(openActive.chainTarget?.instanceId, target.instanceId);
+
+  const passiveDefinition = makeDefinition([
+    { type: 'Passive', title: 'Flagged Passive', description: '', modifiers: { checkForAdjacentFoes: true, hasChain: true, hasSplash: true, splashDamage: 4 } },
+    { type: 'Passive', title: 'Unaffected Passive', description: '', modifiers: { grantAttacksToAlly: 2 } }
+  ]);
+  const blockedPassiveDefinition = applySkillAdjacencyConditions(passiveDefinition, { hasAdjacentAlly: false, hasAdjacentFoe: true });
+  const flaggedPassive = executePassiveSkillEffects(attacker, blockedPassiveDefinition, 1, target, [target, nearby], 1, 0, () => 1);
+  assert.equal(flaggedPassive.splashTargets, undefined);
+  assert.equal(flaggedPassive.chainTarget, undefined);
+  const unaffectedPassive = executePassiveSkillEffects(attacker, blockedPassiveDefinition, 1, target, [target, nearby], 1, 1, () => 1);
+  assert.equal(unaffectedPassive.grantAttacksToAlly, 2);
+
+  const combatStartDefinition = makeDefinition([
+    { type: 'CombatStart', title: 'Flagged Start', description: '', modifiers: { checkForAdjacentAllies: true, skillDamage: 12, hasChain: true, hasSplash: true, splashDamage: 3 } },
+    { type: 'CombatStart', title: 'Unaffected Start', description: '', modifiers: { allyExtraAttacks: 2 } }
+  ]);
+  const blockedCombatStartDefinition = applySkillAdjacencyConditions(combatStartDefinition, blockedContext);
+  const auras = collectCombatStartAuras([attacker], () => blockedCombatStartDefinition, () => 1);
+  assert.equal(auras[0]?.extraAttacks, 2);
+  const flaggedStart = executeCombatStartSkillEffects(attacker, blockedCombatStartDefinition, 1, target, [target, nearby], 3, () => 1);
+  assert.equal(flaggedStart.specialAttackDamage, undefined);
+  assert.equal(flaggedStart.splashTargets, undefined);
+  assert.equal(flaggedStart.chainTarget, undefined);
+  assert.equal(flaggedStart.statusApplications?.length ?? 0, 0);
+  assert.equal(isSkillBlockedByAdjacency(activeDefinition.skills[0].modifiers, blockedContext), true);
+  assert.equal(isSkillBlockedByAdjacency(activeDefinition.skills[1].modifiers, blockedContext), false);
+});
+
+test('scene-facing dungeon card behavior covers adjacent Solitude, first-strike stun and unlimited reverse', () => {
+  const makeSceneDie = (typeId: string, skills: DiceSkillDefinition[]): DiceDefinition => ({
+    typeId, title: `${typeId} Dice`, attack: 10, health: 100, range: 4, rarity: 'Common', targetingMode: 'Nearest', skills
+  });
+
+  const baseSolitude = makeSceneDie('Solitude', [{
+    type: 'Passive',
+    title: 'Lonely Dominion',
+    description: '',
+    modifiers: { targetMaxHpBonusRate: 0.07, checkForAdjacentAllies: true }
+  }]);
+  const solitudeState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Awakened Dominion', 'Epic', 'Solitude'));
+  const solitudeDefinition = applyDungeonCardStats(baseSolitude, getDungeonCardEffects(solitudeState, 'Solitude'));
+  const baseSolitudeMeta = getRuntimeSkillMeta(baseSolitude);
+  const solitudeMeta = getRuntimeSkillMeta(solitudeDefinition);
+  assert.equal(resolveMaxHpBasicAttackBonus(baseSolitudeMeta, 1000, false, true, false), 0);
+  assert.equal(resolveMaxHpBasicAttackBonus(baseSolitudeMeta, 1000, false, false, false), 70);
+  assert.equal(resolveMaxHpBasicAttackBonus(baseSolitudeMeta, 1000, true, false, false), 17);
+  assert.equal(resolveMaxHpBasicAttackBonus(solitudeMeta, 1000, false, true, false), 70);
+  const sceneAttacker: DiceInstanceState = {
+    instanceId: 'player-Solitude-1', typeId: 'Solitude', ownerId: 'player', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 1 }
+  };
+  const sceneTarget: DiceInstanceState = {
+    instanceId: 'enemy-Fire-1', typeId: 'Fire', ownerId: 'enemy', zone: 'board', maxHealth: 1000, currentHealth: 1000,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 2 }
+  };
+  assert.equal(resolveDamage(sceneAttacker, sceneTarget, new Map([['Solitude', baseSolitude]]), baseSolitude), 10);
+  assert.equal(resolveDamage(sceneAttacker, sceneTarget, new Map([['Solitude', solitudeDefinition]]), solitudeDefinition), 10);
+
+  const foeSolitude = makeSceneDie('FoeSolitude', [{
+    type: 'Passive',
+    title: 'Lonely Dominion',
+    description: '',
+    modifiers: { targetMaxHpBonusRate: 0.1, checkForAdjacentFoes: true }
+  }]);
+  const foeSolitudeMeta = getRuntimeSkillMeta(foeSolitude);
+  assert.equal(resolveMaxHpBasicAttackBonus(foeSolitudeMeta, 1000, false, true, false), 100);
+  assert.equal(resolveMaxHpBasicAttackBonus(foeSolitudeMeta, 1000, false, false, true), 0);
+  assert.equal(resolveMaxHpBasicAttackBonus(foeSolitudeMeta, 1000, false, false, false), 100);
+  assert.equal(resolveMaxHpBasicAttackBonus(baseSolitudeMeta, 1000, false, false, true), 70);
+  assert.equal(resolveDamage(sceneAttacker, sceneTarget, new Map([['FoeSolitude', foeSolitude]]), foeSolitude), 10);
+
+  const bothConditions = makeSceneDie('BothConditions', [{
+    type: 'Passive',
+    title: 'Lonely Dominion',
+    description: '',
+    modifiers: { targetMaxHpBonusRate: 0.07, checkForAdjacentAllies: true, checkForAdjacentFoes: true }
+  }]);
+  const bothConditionsMeta = getRuntimeSkillMeta(bothConditions);
+  assert.equal(resolveMaxHpBasicAttackBonus(bothConditionsMeta, 1000, false, true, false), 0);
+  assert.equal(resolveMaxHpBasicAttackBonus(bothConditionsMeta, 1000, false, false, true), 0);
+  assert.equal(resolveMaxHpBasicAttackBonus(bothConditionsMeta, 1000, false, false, false), 70);
+  assert.equal(resolveDamage(sceneAttacker, sceneTarget, new Map([['BothConditions', bothConditions]]), bothConditions), 10);
+
+  const unconditional = makeSceneDie('Unconditional', [{
+    type: 'Passive',
+    title: 'Lonely Dominion',
+    description: '',
+    modifiers: { targetMaxHpBonusRate: 0.1 }
+  }]);
+  assert.equal(resolveMaxHpBasicAttackBonus(getRuntimeSkillMeta(unconditional), 1000, false, true, true), 100);
+  assert.equal(resolveDamage(sceneAttacker, sceneTarget, new Map([['Unconditional', unconditional]]), unconditional), 10);
+
+  const baseAssassin = makeSceneDie('Assassin', [{
+    type: 'CombatStart',
+    title: 'Backline Breach',
+    description: '',
+    modifiers: { teleportRange: -1, isInfiltrator: true, strikeFirst: true }
+  }]);
+  const assassinState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Sneaky Smug', 'Rare', 'Assassin'));
+  const assassinDefinition = applyDungeonCardStats(baseAssassin, getDungeonCardEffects(assassinState, 'Assassin'));
+  const baseAssassinMeta = getRuntimeSkillMetaForTrigger(baseAssassin, 'CombatStart');
+  const upgradedAssassinMeta = getRuntimeSkillMetaForTrigger(assassinDefinition, 'CombatStart');
+  assert.equal(baseAssassinMeta.infiltrationFirstHitStatus, undefined);
+  assert.equal(upgradedAssassinMeta.infiltrationFirstHitStatus, 'stun');
+  assert.equal(getStatusEffectDuration(upgradedAssassinMeta, 'stun'), 2);
+
+  const baseReverse = makeSceneDie('Reverse', [{
+    type: 'Passive',
+    title: 'Awakening Melody',
+    description: '',
+    modifiers: { canReversePips: true, reverseLimit: 1, reverseCooldown: 1 }
+  }]);
+  const reverseState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Moisturising Melody', 'Epic', 'Reverse'));
+  const reverseDefinition = applyDungeonCardStats(baseReverse, getDungeonCardEffects(reverseState, 'Reverse'));
+  const baseReverseMeta = getRuntimeSkillMeta(baseReverse);
+  const reverseMeta = getRuntimeSkillMeta(reverseDefinition);
+  assert.equal(formatReverseIndicatorText(baseReverseMeta.reverseLimit, 0), '↔ 1/1');
+  assert.equal(formatReverseIndicatorText(baseReverseMeta.reverseLimit, 1), '↔ 0/1');
+  assert.equal(resolveReverseIndicatorColor(baseReverseMeta.reverseLimit, 0, undefined, 1), '#9dffb0');
+  assert.equal(resolveReverseIndicatorColor(baseReverseMeta.reverseLimit, 1, undefined, 1), '#ff6b6b');
+  assert.equal(reverseMeta.reverseLimit, -1);
+  assert.equal(formatReverseIndicatorText(reverseMeta.reverseLimit, 12), '↔ ∞');
+  assert.equal(resolveReverseIndicatorColor(reverseMeta.reverseLimit, 12, 1, 1), '#9dffb0');
+});
+
+
+test('scene basic attack keeps Solitude max-HP damage proportional with and without Awakened Dominion', () => {
+  const baseSolitude: DiceDefinition = {
+    typeId: 'Solitude', title: 'Solitude Dice', attack: 10, health: 100, range: 4, rarity: 'Common', targetingMode: 'Nearest',
+    skills: [{ type: 'Passive', title: 'Lonely Dominion', description: '', modifiers: { targetMaxHpBonusRate: 0.07, checkForAdjacentAllies: true } }]
+  };
+  const awakenedState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Awakened Dominion', 'Epic', 'Solitude'));
+  const awakenedDefinition = applyDungeonCardStats(baseSolitude, getDungeonCardEffects(awakenedState, 'Solitude'));
+  const attacker: DiceInstanceState = {
+    instanceId: 'player-Solitude-1', typeId: 'Solitude', ownerId: 'player', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 1 }
+  };
+  const target: DiceInstanceState = {
+    instanceId: 'enemy-Fire-1', typeId: 'Fire', ownerId: 'enemy', zone: 'board', maxHealth: 1000, currentHealth: 1000,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 2 }
+  };
+  const sceneDamage = (definition: DiceDefinition, hasAdjacentAlly: boolean, multiplier: number): number => {
+    const conditionedDefinition = applySkillAdjacencyConditions(definition, { hasAdjacentAlly, hasAdjacentFoe: false });
+    const meta = getRuntimeSkillMeta(conditionedDefinition);
+    const rawDamage = resolveDamage(attacker, target, new Map([['Solitude', conditionedDefinition]]), conditionedDefinition);
+    const currentHealthBonus = Math.floor(target.currentHealth * (meta.targetCurrentHpBonusRate ?? 0));
+    const maxHealthBonus = resolveMaxHpBasicAttackBonus(meta, target.maxHealth, false, hasAdjacentAlly, false);
+    return Math.floor(Math.max(1, rawDamage - currentHealthBonus) * multiplier) + currentHealthBonus + maxHealthBonus;
+  };
+
+  assert.equal(sceneDamage(baseSolitude, false, 1), 80);
+  assert.equal(sceneDamage(baseSolitude, false, 2), 90);
+  assert.equal(sceneDamage(awakenedDefinition, true, 1), 80);
+  assert.equal(sceneDamage(awakenedDefinition, true, 2), 90);
+  assert.equal(sceneDamage(awakenedDefinition, true, 2) - sceneDamage(awakenedDefinition, true, 1), 10);
+});
+
+test('Gas Giant and Entrapped Heat extend Solar Form splash, ignition and duration', () => {
+  let solarState = createDungeonCardState();
+  solarState = pickDungeonCard(solarState, createDungeonCard('Gas Giant', 'Legendary', 'Solar'));
+  solarState = pickDungeonCard(solarState, createDungeonCard('Entrapped Heat', 'Epic', 'Solar'));
+  const effects = getDungeonCardEffects(solarState, 'Solar');
+  assert.equal(effects.skillOverlays.find((overlay) => overlay.title === "Scorchin' Hot")?.modifiers?.ignitionRate, DUNGEON_SOLAR_IGNITION_RATE);
+  assert.equal(effects.transformDurationBonus, 1);
+
+  const solar: DiceDefinition = {
+    typeId: 'Solar', title: 'Solar Dice', attack: 28, health: 840, range: 4, rarity: 'Legendary', targetingMode: 'Nearest', accent: '#ffb347',
+    skills: [{ type: 'Passive', title: 'Blazing Sun', description: 'When it rolls an odd pip, transforms into Solar Form.', modifiers: { transformOnOddPip: true } }],
+    transformStats: [{
+      title: 'Solar Dice — Solar Form', transformDuration: 1,
+      skills: [
+        { type: 'Passive', title: "Scorchin' Hot", description: "In Solar Form, basic attacks deal 80%/60%/40% splash damage based on Solar Dice's odd pip count (1/3/5).", modifiers: { hasSplash: true, splashDamageRatesByPip: { '1': 0.8, '3': 0.6, '5': 0.4 }, skillSfx: 'dice_fire_skill' } },
+        { type: 'Passive', title: 'Heatwave', description: 'In Solar Form, basic attacks trigger a heatwave around Solar Dice, dealing 125% of basic damage to adjacent foes.', modifiers: { heatwaveDamageRatesByPip: { '1': 1.25, '2': 1.25, '3': 1.25, '4': 1.25, '5': 1.25, '6': 1.25 }, heatwaveDamage: 28, hasHeatwave: true, skillSfx: 'dice_fire_skill' } }
+      ]
+    }],
+    transformFlags: ['solarForm']
+  };
+  const baseWithCards = applyDungeonCardStats(solar, effects);
+  assert.match(getClassScaledSkillDescription(baseWithCards, baseWithCards.skills[0]), /The Solar Form lasts 1 additional turn/);
+  const transformed = applyDungeonCardStats(applyTransformStats(solar, 0), effects);
+  const scorchin = transformed.skills.find((skill) => skill.title === "Scorchin' Hot");
+  const heatwave = transformed.skills.find((skill) => skill.title === 'Heatwave');
+  assert.ok(scorchin);
+  assert.ok(heatwave);
+  assert.deepEqual(scorchin?.modifiers?.splashDamageRatesByPip, { '1': 1, '2': 1, '3': 1, '4': 1, '5': 1, '6': 1 });
+  assert.equal(scorchin?.modifiers?.ignitionRate, DUNGEON_SOLAR_IGNITION_RATE);
+  assert.equal(scorchin?.modifiers?.ignitionDuration, DUNGEON_SOLAR_IGNITION_TURNS);
+  assert.equal(heatwave?.modifiers?.heatwaveRadius, DUNGEON_SOLAR_HEATWAVE_RADIUS);
+  assert.equal(getRuntimeSkillMeta(transformed).heatwaveRadius, DUNGEON_SOLAR_HEATWAVE_RADIUS);
+  assert.equal(getRuntimeSkillMeta(transformed).ignitionRate, DUNGEON_SOLAR_IGNITION_RATE);
+  assert.match(getClassScaledSkillDescription(transformed, scorchin!), /always deal splash damage equal to its basic attack/);
+  assert.match(getClassScaledSkillDescription(transformed, heatwave!), /5x5/);
+
+  const attacker: DiceInstanceState = {
+    instanceId: 'player-Solar-1', typeId: 'Solar', ownerId: 'player', zone: 'board', maxHealth: 840, currentHealth: 840,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 1 }
+  };
+  const target: DiceInstanceState = {
+    instanceId: 'enemy-Fire-1', typeId: 'Fire', ownerId: 'enemy', zone: 'board', maxHealth: 500, currentHealth: 500,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 2 }
+  };
+  const adjacent: DiceInstanceState = { ...target, instanceId: 'enemy-Fire-2', gridPosition: { row: 2, col: 3 } };
+  const far: DiceInstanceState = { ...target, instanceId: 'enemy-Fire-3', gridPosition: { row: 2, col: 4 } };
+  const passive = executePassiveSkillEffects(attacker, transformed, 1, target, [target, adjacent, far], 5);
+  assert.equal(passive.splashTargets?.length, 1);
+  assert.equal(passive.splashDamageAmount, 28);
+  assert.equal(passive.heatwaveDamageAmount, 35);
+  assert.equal(passive.statusApplications?.[0]?.effect, 'ignition');
+  assert.equal(passive.statusApplications?.[0]?.rate, DUNGEON_SOLAR_IGNITION_RATE);
+  assert.equal(passive.statusApplications?.[0]?.duration, DUNGEON_SOLAR_IGNITION_TURNS);
+
+  let die: DiceInstanceState = { ...attacker, zone: 'hand', attacksRemaining: 0 };
+  let activeDefinition = solar;
+  const host: TransformStateHost = {
+    getDefinitionForInstance: () => activeDefinition,
+    getBaseDefinitionForInstance: () => solar,
+    getCombatBaseDefinition: () => solar,
+    getClassLevel: () => 1,
+    applyDungeonCardDefinitionForOwner: (definition) => definition,
+    getDiceCardMaxHealthForDefinition: (definition) => definition.health,
+    getTransformDurationBonus: () => effects.transformDurationBonus,
+    getDie: () => die,
+    updateDie: (_instanceId, update) => { die = update(die); return die; },
+    setDefinitionOverride: (_instanceId, definition) => { activeDefinition = definition; },
+    resetActiveMana: () => undefined,
+    writeCombatLog: () => undefined,
+    applyOnTransformedSkillEffects: () => undefined,
+    animateTransformEffect: () => undefined,
+    getCombatDieName: () => 'Solar'
+  };
+  const transforms = new TransformState(host);
+  transforms.tryAdvancePipTriggeredTransform(die, 1);
+  assert.equal(transforms.getIndex(die.instanceId), 0);
+  transforms.tickDurations();
+  assert.equal(transforms.getIndex(die.instanceId), 0);
+  transforms.tickDurations();
+  assert.equal(transforms.getIndex(die.instanceId), undefined);
+});
+
+test('Fractural Stacking applies additive fracture stacks up to the raised maximum', () => {
+  const source = makeStatusDie('source', 'player');
+  const target = makeStatusDie('foe', 'enemy');
+  const hooks = makeStatusHooks([source, target]);
+  const store = new StatusEffectStore();
+  const baseApplication = { source, target, effect: 'fracture' as const, duration: 2, rate: 0.2 };
+  store.apply([baseApplication], hooks);
+  store.apply([baseApplication], hooks);
+  assert.equal(store.getStatusStackCount('foe', 'fracture'), 1);
+  assert.equal(Math.round((store.getFracture('foe')?.rate ?? 0) * 100), 20);
+
+  const raised = new StatusEffectStore();
+  for (let index = 0; index < 3; index += 1) {
+    raised.apply([{ ...baseApplication, maxStacks: 3 }], hooks);
+  }
+  const fracture = raised.getFracture('foe');
+  assert.equal(fracture?.stacks, 3);
+  assert.equal(Math.round((fracture?.rate ?? 0) * 100), 60);
+  raised.apply([{ ...baseApplication, maxStacks: 3 }], hooks);
+  assert.equal(raised.getFracture('foe')?.stacks, 3);
+  assert.equal(Math.round((raised.getFracture('foe')?.rate ?? 0) * 100), 60);
+  assert.match(raised.getSummaryLines('foe').join('\n'), /Fracture x3 \+60% damage taken/);
+
+  const captured = raised.capture('foe');
+  assert.equal(captured.fracture?.stacks, 3);
+  const restored = new StatusEffectStore();
+  restored.restore('foe', captured);
+  assert.equal(restored.getFracture('foe')?.stacks, 3);
+  assert.equal(Math.round((restored.getFracture('foe')?.rate ?? 0) * 100), 60);
 });
 
 test('Dungeon carryover preserves Ignition stacks', () => {
@@ -2425,15 +3328,30 @@ test('Dungeon carryover health repairs collapsed saves and strips legacy card at
   assert.equal(Math.floor(20 * getDungeonCardDamageMultiplier(effects)), 35);
 });
 
+test('Dungeon boss defeats grant a bonus draw without advancing the kill counter', () => {
+  const state = { ...createDungeonCardState(), killsTowardNext: 3, pendingDraws: 2 };
+  const normal = registerDungeonCardDefeat(state, false);
+  assert.equal(normal.killsTowardNext, 0);
+  assert.equal(normal.pendingDraws, 3);
+
+  const boss = registerDungeonCardDefeat(state, true);
+  assert.equal(boss.killsTowardNext, 3);
+  assert.equal(boss.pendingDraws, 3);
+
+  const thresholdBoss = registerDungeonCardDefeat({ ...createDungeonCardState(), killsTowardNext: 4 }, true);
+  assert.equal(thresholdBoss.killsTowardNext, 4);
+  assert.equal(thresholdBoss.pendingDraws, 1);
+});
+
 test('Dungeon Cards grow the kill requirement after every five picks', () => {
   let state = createDungeonCardState();
   state = registerDungeonCardKills(state, 4);
-  assert.equal(state.pendingDraws, 0);
-  assert.equal(state.killsTowardNext, 4);
-  state = registerDungeonCardKills(state, 1);
   assert.equal(state.pendingDraws, 1);
   assert.equal(state.killsTowardNext, 0);
-  assert.equal(getDungeonCardKillsRequired(state), 5);
+  state = registerDungeonCardKills(state, 1);
+  assert.equal(state.pendingDraws, 1);
+  assert.equal(state.killsTowardNext, 1);
+  assert.equal(getDungeonCardKillsRequired(state), 4);
 
   state.pendingDraws = 10;
   const kinds = ['Dice Health', 'Dice Attack', 'Dice Regen', 'Dice Armor', 'Dice Attack Count'] as const;
@@ -2442,13 +3360,13 @@ test('Dungeon Cards grow the kill requirement after every five picks', () => {
   });
   assert.equal(state.cardsPicked, 5);
   assert.equal(state.pendingDraws, 5);
-  assert.equal(getDungeonCardKillsRequired(state), 6);
+  assert.equal(getDungeonCardKillsRequired(state), 5);
   state = registerDungeonCardKills(state, 5);
-  assert.equal(state.pendingDraws, 5);
-  assert.equal(state.killsTowardNext, 5);
+  assert.equal(state.pendingDraws, 6);
+  assert.equal(state.killsTowardNext, 1);
   state = registerDungeonCardKills(state, 1);
   assert.equal(state.pendingDraws, 6);
-  assert.equal(state.killsTowardNext, 0);
+  assert.equal(state.killsTowardNext, 2);
 });
 
 test('Dungeon Card shuffle pricing is free once per session then scales by five diamonds', () => {
@@ -2533,8 +3451,9 @@ test('Dungeon exclusive cards enforce type, rarity, and unique rules', () => {
   const timeDown = createDungeonCard("Time's Down", 'Legendary', 'Time');
   state = pickDungeonCard(state, timeDown);
   assert.equal(canAddDungeonCard(state, createDungeonCard("Time's Down", 'Epic', 'Time')), false);
-  assert.equal(getDungeonCardEffects(state, 'Time').temporalAccelerationCount, 2);
-  assert.equal(getDungeonCardEffects(state, 'Time').temporalDilationCount, 3);
+  const timeEffects = getDungeonCardEffects(state, 'Time');
+  assert.equal(timeEffects.skillOverlays.find((overlay) => overlay.title === 'Temporal Acceleration')?.modifiers?.pipMatchAllyAttackDelta, 2);
+  assert.equal(timeEffects.skillOverlays.find((overlay) => overlay.title === 'Temporal Dilation')?.modifiers?.pipMatchFoeAttackDelta, -3);
 });
 
  test('Dungeon Card effects expose the new armor and exclusive values', () => {
@@ -2558,10 +3477,10 @@ test('Dungeon exclusive cards enforce type, rarity, and unique rules', () => {
   let state = createDungeonCardState();
   state.pendingDraws = 99;
   state = pickDungeonCard(state, createDungeonCard('Infinite Cycling', 'Legendary', 'Battery'));
-  assert.equal(getDungeonCardEffects(state, 'Battery').batteryAllyManaBonus, 2);
+  assert.equal(getDungeonCardEffects(state, 'Battery').skillOverlays.find((overlay) => overlay.title === 'Quick Charge')?.modifierDelta?.allyManaGain, 2);
 
   state = pickDungeonCard(state, createDungeonCard('Feel The Gale', 'Legendary', 'Wind'));
-  assert.equal(getDungeonCardEffects(state, 'Wind').galeDurationBonus, 2);
+  assert.equal(getDungeonCardEffects(state, 'Wind').skillOverlays.find((overlay) => overlay.title === 'Gale Tempo')?.modifierDelta?.skillDuration, 2);
 
   state = pickDungeonCard(state, createDungeonCard('Gunned Down', 'Legendary', 'Sniper'));
   const scope = getDungeonCardEffects(state, 'Sniper');
@@ -2610,11 +3529,11 @@ test('New dungeon exclusive cards expose their effects and granted skills', () =
   assert.ok(swarmOffers.filter((card) => card.kind === 'Card Swarm').length <= 1);
 
   let growthState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Mega Growth', 'Legendary', 'Growth'));
-  assert.equal(getDungeonCardEffects(growthState, 'Growth').growthDeltaOverride, 2);
+  assert.equal(getDungeonCardEffects(growthState, 'Growth').skillOverlays.find((overlay) => overlay.title === 'Exponential Growth')?.modifiers?.growthDelta, 2);
   assert.equal(canAddDungeonCard(growthState, createDungeonCard('Mega Growth', 'Legendary', 'BrokenGrowth')), false);
   assert.equal(canAddDungeonCard(createDungeonCardState(), createDungeonCard('Mega Growth', 'Legendary', 'Fire')), false);
   let brokenGrowthState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Mega Growth', 'Legendary', 'BrokenGrowth'));
-  assert.equal(getDungeonCardEffects(brokenGrowthState, 'BrokenGrowth').growthDeltaOverride, 2);
+  assert.equal(getDungeonCardEffects(brokenGrowthState, 'BrokenGrowth').skillOverlays.find((overlay) => overlay.title === 'Corrupted Growth')?.modifiers?.growthDelta, 2);
 
   let drizzleState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Acid Rain', 'Epic', 'Drizzle'));
   assert.equal(getDungeonCardEffects(drizzleState, 'Drizzle').acidRainTurns, 2);
@@ -2828,6 +3747,15 @@ test('Combat-end healing scales from max health without critical healing', () =>
   assert.equal(resolveCombatEndHealAmount(1000, 900, Number.NaN), 0);
 });
 
+test('all shield gains scale with support and damage multipliers', () => {
+  assert.equal(resolveShieldGainAmount(20, { supportMultiplier: 1, damageMultiplier: 1.5 }), 30);
+  assert.equal(resolveShieldGainAmount(20, { supportMultiplier: 1.2, damageMultiplier: 1.5 }), 36);
+  assert.equal(resolveShieldGainAmount(300, { supportMultiplier: 1.2, damageMultiplier: 1.5 }), 540);
+  assert.equal(resolveShieldGainAmount(20, { supportMultiplier: Number.NaN, damageMultiplier: 1.5 }), 30);
+  assert.equal(resolveShieldGainAmount(0, { supportMultiplier: 1, damageMultiplier: 1.5 }), 0);
+  assert.equal(resolveShieldGainAmount(Number.NaN, { supportMultiplier: 1, damageMultiplier: 1.5 }), 0);
+});
+
 test('Soul max-health scaling preserves missing health', () => {
   assert.equal(resolveMaxHealthGainCurrentHealth(500, 1000, 1200), 700);
   assert.equal(resolveMaxHealthGainCurrentHealth(1000, 1000, 1200), 1200);
@@ -2968,6 +3896,64 @@ test('Deucifer pip rates resolve from Passive skills only', () => {
   assert.equal(meta.oddPipDamageRate, 0.2);
 });
 
+test('active mana gains and drains split across slots in order', () => {
+  const slots = [
+    { key: 'first', manaNeeded: 10 },
+    { key: 'second', manaNeeded: 10 },
+    { key: 'third', manaNeeded: 10 }
+  ];
+  const current = (values: Record<string, number>) => (key: string) => values[key] ?? 0;
+
+  assert.deepEqual(splitActiveManaGain(slots, current({}), 4), [
+    { key: 'first', amount: 2 },
+    { key: 'second', amount: 1 },
+    { key: 'third', amount: 1 }
+  ]);
+  assert.deepEqual(splitActiveManaGain(slots.slice(0, 2), current({}), 3), [
+    { key: 'first', amount: 2 },
+    { key: 'second', amount: 1 }
+  ]);
+  assert.deepEqual(splitActiveManaGain(slots.slice(0, 2), current({ first: 9 }), 3), [
+    { key: 'first', amount: 1 },
+    { key: 'second', amount: 2 }
+  ]);
+  assert.deepEqual(splitActiveManaDrain(slots.slice(0, 2), current({ first: 5, second: 5 }), 3), [
+    { key: 'first', amount: 2 },
+    { key: 'second', amount: 1 }
+  ]);
+  assert.deepEqual(splitActiveManaDrain(slots.slice(0, 2), current({ first: 1, second: 5 }), 3), [
+    { key: 'first', amount: 1 },
+    { key: 'second', amount: 2 }
+  ]);
+});
+
+test('PvE no-target attacks convert remaining attacks into split active mana', () => {
+  const slots = [
+    { key: 'first', manaNeeded: 10 },
+    { key: 'second', manaNeeded: 10 }
+  ];
+  const current = (values: Record<string, number>) => (key: string) => values[key] ?? 0;
+
+  const remainingAttacks = 5;
+  assert.deepEqual(splitActiveManaGain(slots, current({}), remainingAttacks), [
+    { key: 'first', amount: 3 },
+    { key: 'second', amount: 2 }
+  ]);
+  assert.deepEqual(splitActiveManaGain(slots, current({ first: 9 }), remainingAttacks), [
+    { key: 'first', amount: 1 },
+    { key: 'second', amount: 4 }
+  ]);
+  assert.deepEqual(splitActiveManaGain(slots, current({ first: 10 }), remainingAttacks), [
+    { key: 'second', amount: 5 }
+  ]);
+  assert.deepEqual(splitActiveManaGain(slots, current({ first: 10, second: 10 }), remainingAttacks), []);
+  assert.deepEqual(splitActiveManaGain(slots, current({ first: 8, second: 9 }), remainingAttacks), [
+    { key: 'first', amount: 2 },
+    { key: 'second', amount: 1 }
+  ]);
+  assert.deepEqual(splitActiveManaGain(slots, current({}), 0), []);
+});
+
 test('Battery dungeon cards add ally mana to Quick Charge', () => {
   const battery: DiceDefinition = {
     ...zombie,
@@ -2981,8 +3967,9 @@ test('Battery dungeon cards add ally mana to Quick Charge', () => {
     }]
   };
   assert.equal(getCombatStartManaEffect(battery, 1)?.allyGain, 1);
-  assert.equal(getCombatStartManaEffect(battery, 1, 2)?.allyGain, 3);
-  assert.equal(getCombatStartManaEffect(battery, 1, 0)?.allyGain, 1);
+  const batteryState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Infinite Cycling', 'Legendary', 'Battery'));
+  const cardedBattery = applyDungeonCardStats(battery, getDungeonCardEffects(batteryState, 'Battery'));
+  assert.equal(getCombatStartManaEffect(cardedBattery, 1)?.allyGain, 3);
 });
 
 test('Dungeon Card state replaces malformed cards and preserves valid progress', () => {
@@ -3205,6 +4192,24 @@ test('Dungeon carryover sanitizes nested status effects', () => {
   });
   assert.ok(malformed);
   assert.deepEqual(malformed.dice[0]?.statuses, {});
+});
+
+test('Card Swarm spreads hits across the nearest foes before repeating', () => {
+  const foes = [
+    { instanceId: 'near', distance: 1 },
+    { instanceId: 'middle', distance: 2 },
+    { instanceId: 'far', distance: 3 }
+  ];
+  const hitCounts = new Map<string, number>();
+  const hits: string[] = [];
+  for (let index = 0; index < 4; index++) {
+    const target = selectCardSwarmTarget(foes, hitCounts, (foe) => foe.distance);
+    assert.ok(target);
+    hits.push(target.instanceId);
+    hitCounts.set(target.instanceId, (hitCounts.get(target.instanceId) ?? 0) + 1);
+  }
+  assert.deepEqual(hits, ['near', 'middle', 'far', 'near']);
+  assert.deepEqual([...hitCounts.values()], [2, 1, 1]);
 });
 
 test('Ricochet aggregation labels report totals without a single-target die', () => {

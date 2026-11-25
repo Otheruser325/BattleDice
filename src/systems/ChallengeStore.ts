@@ -5,6 +5,11 @@ import { formatCompact } from '../utils/FormatManager';
 import { readIntegrityChecked, writeIntegrityChecked } from '../utils/SecureStorage';
 import { getSeededDailyIndex, getSeededDailyRange, getTopProfileDice } from './DailyChallenges';
 import type { DungeonModifier } from './DungeonEvent';
+import { CLASSIC_GAMEMODE } from './gamemodes/Classic';
+import { COMBANITY_GAMEMODE } from './gamemodes/Combanity';
+import { DICECARD_GAMEMODE } from './gamemodes/DiceCard';
+import { DUALITY_GAMEMODE } from './gamemodes/Duality';
+import { NECROMANCY_GAMEMODE } from './gamemodes/Necromancy';
 
 export const CHALLENGE_STATUS_KEY = 'arena:challengeStatus';
 export const CHALLENGE_REWARD_CLAIMS_KEY = 'arena:challengeRewardClaims';
@@ -17,7 +22,7 @@ export type ChallengeMode = 'daily' | 'deucifer' | 'dopamine';
 export type ChallengeDifficulty = 'Medium' | 'Nightmare';
 export type DailyLoadoutMode = 'mirror' | 'player-vs-enemy' | 'random-vs-random';
 
-export const CHALLENGE_RANDOM_MODIFIERS: readonly DungeonModifier[] = ['Classic', 'Combanity', 'Duality', 'Necromancy', 'DiceCard'];
+export const CHALLENGE_RANDOM_MODIFIERS: readonly DungeonModifier[] = [CLASSIC_GAMEMODE, COMBANITY_GAMEMODE, DUALITY_GAMEMODE, NECROMANCY_GAMEMODE, DICECARD_GAMEMODE];
 
 export interface ChallengeReward {
   tokens: number;
@@ -97,7 +102,7 @@ export const CHALLENGE_DEFINITIONS: Record<ChallengeMode, ChallengeDefinition> =
     turnLimit: 10,
     randomMode: true,
     randomizeLoadoutAndClassUps: false,
-    activeRandomModifier: 'DiceCard',
+    activeRandomModifier: DICECARD_GAMEMODE,
     enemyTypeIds: ['Healing', 'Light', 'Battery', 'Meteor', 'Wind'],
     enemyClassLevel: 7
   }
@@ -120,7 +125,7 @@ export function getDailySeededModifier(activeDailyKey = ''): DungeonModifier {
     (acc, ch) => ((acc * 31) + ch.charCodeAt(0)) >>> 0,
     2166136261
   );
-  return CHALLENGE_RANDOM_MODIFIERS[seed % CHALLENGE_RANDOM_MODIFIERS.length] ?? 'Classic';
+  return CHALLENGE_RANDOM_MODIFIERS[seed % CHALLENGE_RANDOM_MODIFIERS.length] ?? CLASSIC_GAMEMODE;
 }
 
 export function getDailyLoadoutMode(activeDailyKey = ''): DailyLoadoutMode {

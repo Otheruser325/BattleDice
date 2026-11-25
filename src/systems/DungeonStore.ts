@@ -141,6 +141,7 @@ export function normalizeDungeonRun(value: Partial<DungeonRunSave> | null | unde
   if (wave > 1 && !carryover) return null;
   const config = value.config && typeof value.config === 'object' ? value.config : null;
   const loadout = normalizeDungeonLoadout(value.loadout);
+  const sessionSeed = typeof value.sessionSeed === 'string' ? value.sessionSeed.trim().slice(0, 128) : '';
   return {
     eventKey,
     wave,
@@ -151,6 +152,7 @@ export function normalizeDungeonRun(value: Partial<DungeonRunSave> | null | unde
       useLevelling: config?.useLevelling === true
     },
     ...(loadout ? { loadout } : {}),
+    ...(sessionSeed ? { sessionSeed } : {}),
     savedAt: Number.isFinite(value.savedAt) ? Number(value.savedAt) : Date.now()
   };
 }

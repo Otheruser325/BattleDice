@@ -165,6 +165,7 @@ export interface CombatDie {
   fractureTurns: number;
   growth: number;
   boostedAttacks: number;
+  summoned?: boolean;
   transformIndex?: number;
   transformTurns?: number;
   combanityMultiplier?: number;

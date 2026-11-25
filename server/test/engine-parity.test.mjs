@@ -122,7 +122,324 @@ test('combat-start mana gain, foe gain, and steal update active charges', () => 
   combat.state.dice.find((die) => die.ownerId === 'enemy').mana['Bolt:0'] = 3;
   const resolution = resolve(combat, catalog);
   const caster = resolution.state.dice.find((die) => die.typeId === 'Channeler');
-  assert.equal(caster.mana['Shift:0'], 4);
+  assert.equal(caster.mana['Shift:1'], 4);
+});
+
+test('multi-active mana gains and steals split across active slots', () => {
+  const player = definition('MultiChanneler', {
+    attack: 1,
+    range: 1,
+    skills: [
+      {
+        type: 'CombatStart',
+        title: 'Charge',
+        description: '',
+        modifiers: { manaGain: 3, manaSteal: 3 }
+      },
+      { type: 'Active', title: 'First', description: '', manaNeeded: 10, modifiers: {} },
+      { type: 'Active', title: 'Second', description: '', manaNeeded: 10, modifiers: {} }
+    ]
+  });
+  const enemy = definition('MultiTarget', {
+    attack: 1,
+    range: 1,
+    skills: [
+      { type: 'Active', title: 'EnemyFirst', description: '', manaNeeded: 10, modifiers: {} },
+      { type: 'Active', title: 'EnemySecond', description: '', manaNeeded: 10, modifiers: {} }
+    ]
+  });
+  const { combat, catalog } = setup([player], [enemy]);
+  combat.state.dice.forEach((die) => { die.pips = 0; });
+  const enemyDie = combat.state.dice.find((die) => die.ownerId === 'enemy');
+  enemyDie.mana['EnemyFirst:0'] = 5;
+  enemyDie.mana['EnemySecond:1'] = 5;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const caster = resolution.state.dice.find((die) => die.typeId === 'MultiChanneler');
+  const target = resolution.state.dice.find((die) => die.typeId === 'MultiTarget');
+
+  assert.equal(caster.mana['First:1'], 4);
+  assert.equal(caster.mana['Second:2'], 2);
+  assert.equal(target.mana['EnemyFirst:0'], 3);
+  assert.equal(target.mana['EnemySecond:1'], 4);
+});
+
+test('adjacency-blocked active slots are not drained by mana steal', () => {
+  const stealer = definition('ManaThief', {
+    attack: 1,
+    health: 1_000,
+    skills: [{ type: 'CombatStart', title: 'Siphon', description: '', modifiers: { manaSteal: 3 } }]
+  });
+  const gated = definition('GatedTarget', {
+    attack: 1,
+    health: 1_000,
+    skills: [
+      { type: 'CombatStart', title: 'Idle', description: '', modifiers: {} },
+      { type: 'Active', title: 'Blocked', description: '', manaNeeded: 10, modifiers: { checkForAdjacentAllies: true } },
+      { type: 'Active', title: 'Open', description: '', manaNeeded: 10, modifiers: {} }
+    ]
+  });
+  const guard = definition('Guard', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([stealer], [gated, guard]);
+  combat.state.dice.forEach((die) => { die.pips = 0; });
+  const gatedDie = combat.state.dice.find((die) => die.typeId === 'GatedTarget');
+  const guardDie = combat.state.dice.find((die) => die.typeId === 'Guard');
+  gatedDie.gridPosition = { row: 1, col: 0 };
+  guardDie.gridPosition = { row: 0, col: 0 };
+  gatedDie.mana['Blocked:1'] = 5;
+  gatedDie.mana['Open:2'] = 5;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const target = resolution.state.dice.find((die) => die.typeId === 'GatedTarget');
+
+  assert.equal(target.mana['Blocked:1'], 5);
+  assert.equal(target.mana['Open:2'], 2);
+});
+
+test('split mana skips active slots that are already full', () => {
+  const player = definition('FullSlotChanneler', {
+    attack: 1,
+    range: 1,
+    skills: [
+      { type: 'CombatStart', title: 'Charge', description: '', modifiers: { manaGain: 3 } },
+      { type: 'Active', title: 'First', description: '', manaNeeded: 10, modifiers: {} },
+      { type: 'Active', title: 'Second', description: '', manaNeeded: 10, modifiers: {} }
+    ]
+  });
+  const enemy = definition('Dummy', { attack: 1, health: 1_000, range: 1 });
+  const { combat, catalog } = setup([player], [enemy]);
+  combat.state.dice.forEach((die) => { die.pips = 0; });
+  const casterDie = combat.state.dice.find((die) => die.ownerId === 'player');
+  casterDie.mana['First:1'] = 10;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const caster = resolution.state.dice.find((die) => die.typeId === 'FullSlotChanneler');
+
+  assert.equal(caster.mana['First:1'], 10);
+  assert.equal(caster.mana['Second:2'], 3);
+});
+
+test('adjacent allies block active mana charging while unblocked slots still charge', () => {
+  const player = definition('AllyGated', {
+    attack: 1,
+    range: 6,
+    health: 1_000,
+    skills: [
+      { type: 'CombatStart', title: 'Idle', description: '', modifiers: {} },
+      { type: 'Active', title: 'Bonded Blast', description: '', manaNeeded: 1, modifiers: { checkForAdjacentAllies: true, skillDamage: 100 } },
+      { type: 'Active', title: 'Other Bolt', description: '', manaNeeded: 5, modifiers: { skillDamage: 100 } }
+    ]
+  });
+  const ally = definition('AdjacentAlly', { attack: 1, health: 100 });
+  const enemy = definition('Dummy', { attack: 1, health: 1_000, range: 1 });
+  const { combat, catalog } = setup([player, ally], [enemy]);
+  const playerDie = combat.state.dice.find((die) => die.typeId === 'AllyGated');
+  const allyDie = combat.state.dice.find((die) => die.typeId === 'AdjacentAlly');
+  const enemyDie = combat.state.dice.find((die) => die.ownerId === 'enemy');
+  playerDie.pips = 1;
+  playerDie.gridPosition = { row: 1, col: 4 };
+  playerDie.mana['Bonded Blast:1'] = 1;
+  playerDie.mana['Other Bolt:2'] = 3;
+  allyDie.pips = 0;
+  allyDie.gridPosition = { row: 1, col: 3 };
+  enemyDie.pips = 0;
+  enemyDie.gridPosition = { row: 1, col: 0 };
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const caster = resolution.state.dice.find((die) => die.typeId === 'AllyGated');
+
+  assert.equal(caster.mana['Bonded Blast:1'], 1);
+  assert.equal(caster.mana['Other Bolt:2'], 4);
+  assert.ok(!resolution.events.some((event) => event.text.includes('Bonded Blast')));
+});
+
+test('adjacent foes block active fire without losing its saved mana', () => {
+  const player = definition('FoeGated', {
+    attack: 1,
+    range: 6,
+    health: 1_000,
+    skills: [
+      { type: 'CombatStart', title: 'Idle', description: '', modifiers: {} },
+      { type: 'Active', title: 'Foe Blast', description: '', manaNeeded: 1, modifiers: { checkForAdjacentFoes: true, skillDamage: 100 } }
+    ]
+  });
+  const enemy = definition('AdjacentTarget', { attack: 1, health: 1_000, range: 6 });
+  const { combat, catalog } = setup([player], [enemy]);
+  const playerDie = combat.state.dice.find((die) => die.ownerId === 'player');
+  const enemyDie = combat.state.dice.find((die) => die.ownerId === 'enemy');
+  playerDie.pips = 1;
+  playerDie.gridPosition = { row: 1, col: 4 };
+  playerDie.mana['Foe Blast:1'] = 1;
+  enemyDie.pips = 0;
+  enemyDie.gridPosition = { row: 1, col: 3 };
+  enemyDie.mana['infiltrated'] = 1;
+
+  const first = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const blocked = first.state.dice.find((die) => die.typeId === 'FoeGated');
+  assert.equal(blocked.mana['Foe Blast:1'], 1);
+  assert.ok(!first.events.some((event) => event.text.includes('Foe Blast')));
+
+  blocked.zone = 'board';
+  blocked.gridPosition = { row: 1, col: 4 };
+  const movedEnemy = first.state.dice.find((die) => die.typeId === 'AdjacentTarget');
+  movedEnemy.zone = 'board';
+  movedEnemy.gridPosition = { row: 1, col: 0 };
+  movedEnemy.pips = 0;
+  delete movedEnemy.mana['infiltrated'];
+
+  const second = resolve(combat, catalog, { ...rules, turnLimit: 2 });
+  const caster = second.state.dice.find((die) => die.typeId === 'FoeGated');
+  const target = second.state.dice.find((die) => die.typeId === 'AdjacentTarget');
+
+  assert.equal(caster.mana['Foe Blast:1'], 0);
+  assert.equal(target.currentHealth, 899);
+  assert.ok(second.events.some((event) => event.text.includes('Foe Blast')));
+});
+
+test('basic attacks still charge every active slot', () => {
+  const player = definition('DoubleActive', {
+    attack: 1,
+    range: 6,
+    skills: [
+      { type: 'Active', title: 'First', description: '', manaNeeded: 10, modifiers: {} },
+      { type: 'Active', title: 'Second', description: '', manaNeeded: 10, modifiers: {} }
+    ]
+  });
+  const enemy = definition('Dummy', { attack: 1, health: 1_000, range: 1 });
+  const { combat, catalog } = setup([player], [enemy]);
+  combat.state.dice.forEach((die) => { die.pips = 1; });
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const caster = resolution.state.dice.find((die) => die.typeId === 'DoubleActive');
+
+  assert.equal(caster.mana['First:0'], 1);
+  assert.equal(caster.mana['Second:1'], 1);
+});
+
+test('basic attacks charge every active slot even when damage is absorbed', () => {
+  const player = definition('ShieldedTarget', {
+    attack: 1,
+    range: 6,
+    skills: [
+      { type: 'Active', title: 'First', description: '', manaNeeded: 10, modifiers: {} },
+      { type: 'Active', title: 'Second', description: '', manaNeeded: 10, modifiers: {} }
+    ]
+  });
+  const enemy = definition('Dummy', { attack: 1, health: 1_000, range: 1 });
+  const { combat, catalog } = setup([player], [enemy]);
+  combat.state.dice.forEach((die) => { die.pips = 1; });
+  const enemyDie = combat.state.dice.find((die) => die.ownerId === 'enemy');
+  enemyDie.shieldHp = 10;
+  enemyDie.shieldTurns = 1;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const caster = resolution.state.dice.find((die) => die.typeId === 'ShieldedTarget');
+  const target = resolution.state.dice.find((die) => die.typeId === 'Dummy');
+
+  assert.equal(target.currentHealth, 1_000);
+  assert.equal(caster.mana['First:0'], 1);
+  assert.equal(caster.mana['Second:1'], 1);
+});
+
+test('transforming clears previous active mana slots', () => {
+  const player = definition('Shifter', {
+    attack: 1,
+    range: 6,
+    skills: [
+      { type: 'Active', title: 'Shift', description: '', manaNeeded: 1, modifiers: { transformToNextForm: true } },
+      { type: 'Active', title: 'Charge', description: '', manaNeeded: 5, modifiers: {} }
+    ],
+    transformStats: [{
+      title: 'Next Form',
+      skills: [{ type: 'Active', title: 'NextBlast', description: '', manaNeeded: 5, modifiers: {} }]
+    }]
+  });
+  const enemy = definition('Dummy', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([player], [enemy]);
+  const playerDie = combat.state.dice.find((die) => die.ownerId === 'player');
+  playerDie.pips = 1;
+  playerDie.mana['Shift:0'] = 1;
+  playerDie.mana['Charge:1'] = 3;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const transformed = resolution.state.dice.find((die) => die.typeId === 'Shifter');
+
+  assert.notEqual(transformed.transformIndex, undefined);
+  assert.equal(transformed.mana['Shift:0'], undefined);
+  assert.equal(transformed.mana['Charge:1'], undefined);
+});
+
+test('second-stage transforms clear the previous form active mana slots', () => {
+  const player = definition('TwoStageShifter', {
+    attack: 1,
+    range: 6,
+    skills: [
+      { type: 'Active', title: 'Shift', description: '', manaNeeded: 1, modifiers: { transformToNextForm: true } },
+      { type: 'Active', title: 'Charge', description: '', manaNeeded: 5, modifiers: {} }
+    ],
+    transformStats: [
+      {
+        title: 'Second Form',
+        skills: [
+          { type: 'Active', title: 'Shift Again', description: '', manaNeeded: 1, modifiers: { transformToNextForm: true } },
+          { type: 'Active', title: 'Charge Again', description: '', manaNeeded: 5, modifiers: {} }
+        ]
+      },
+      {
+        title: 'Final Form',
+        skills: [{ type: 'Active', title: 'Final Blast', description: '', manaNeeded: 5, modifiers: {} }]
+      }
+    ]
+  });
+  const enemy = definition('Dummy', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([player], [enemy]);
+  const playerDie = combat.state.dice.find((die) => die.ownerId === 'player');
+  playerDie.pips = 1;
+  playerDie.mana['Shift:0'] = 1;
+  playerDie.mana['Charge:1'] = 3;
+  playerDie.mana['Shift Again:0'] = 1;
+  playerDie.mana['Charge Again:1'] = 3;
+
+  const firstTransform = resolve(combat, catalog);
+  const secondForm = firstTransform.state.dice.find((die) => die.typeId === 'TwoStageShifter');
+  assert.equal(secondForm.transformIndex, 0);
+  assert.equal(secondForm.mana['Shift:0'], undefined);
+  assert.equal(secondForm.mana['Charge:1'], undefined);
+  assert.equal(secondForm.mana['Shift Again:0'], 1);
+  assert.equal(secondForm.mana['Charge Again:1'], 3);
+
+  secondForm.zone = 'board';
+  secondForm.gridPosition = { row: 1, col: 4 };
+  const secondTransform = resolve(combat, catalog);
+  const finalForm = secondTransform.state.dice.find((die) => die.typeId === 'TwoStageShifter');
+  assert.equal(finalForm.transformIndex, 1);
+  assert.equal(finalForm.mana['Shift Again:0'], undefined);
+  assert.equal(finalForm.mana['Charge Again:1'], undefined);
+});
+
+test('no-target dice spend remaining attacks on split mana', () => {
+  const player = definition('OutOfRange', {
+    attack: 1,
+    range: 1,
+    skills: [
+      { type: 'Active', title: 'First', description: '', manaNeeded: 10, modifiers: {} },
+      { type: 'Active', title: 'Second', description: '', manaNeeded: 10, modifiers: {} }
+    ]
+  });
+  const enemy = definition('Distant', { attack: 1, health: 1_000, range: 1 });
+  const { combat, catalog } = setup([player], [enemy]);
+  const playerDie = combat.state.dice.find((die) => die.ownerId === 'player');
+  playerDie.pips = 5;
+  const enemyDie = combat.state.dice.find((die) => die.ownerId === 'enemy');
+  enemyDie.pips = 0;
+  enemyDie.gridPosition = { row: 1, col: 4 };
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const caster = resolution.state.dice.find((die) => die.typeId === 'OutOfRange');
+
+  assert.equal(caster.mana['First:0'], 3);
+  assert.equal(caster.mana['Second:1'], 2);
+  assert.equal(caster.attacksRemaining, 0);
 });
 
 test('attack grants never target their own source', () => {
@@ -496,6 +813,36 @@ test('random meteor orientation is tile-based and still lays patterned lava', ()
 
   assert.ok(resolution.state.pools.length >= 3);
   assert.ok(resolution.state.pools.every((pool) => pool.damage === 50));
+});
+
+test('meteor impact reaches across the connected board seam', () => {
+  const meteor = definition('SeamMeteor', {
+    attack: 1,
+    health: 1_000,
+    skills: [{
+      type: 'Active',
+      title: 'Bomb',
+      description: '',
+      manaNeeded: 1,
+      modifiers: {
+        hasMeteor: true,
+        meteorDamage: 120,
+        meteorCount: 1
+      }
+    }]
+  });
+  const frontline = definition('SeamFrontline', { attack: 1, health: 1_000 });
+  const infiltrator = definition('SeamInfiltrator', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([meteor], [frontline, infiltrator]);
+  combat.state.dice.find((die) => die.typeId === 'SeamMeteor').mana['Bomb:0'] = 1;
+  combat.state.dice.find((die) => die.typeId === 'SeamFrontline').gridPosition = { row: 2, col: 0 };
+  const infiltratorDie = combat.state.dice.find((die) => die.typeId === 'SeamInfiltrator');
+  infiltratorDie.gridPosition = { row: 2, col: 4 };
+  infiltratorDie.mana.infiltrated = 1;
+
+  const resolution = resolve(combat, catalog);
+  assert.ok(resolution.state.dice.find((die) => die.typeId === 'SeamFrontline').currentHealth < 1_000);
+  assert.ok(resolution.state.dice.find((die) => die.typeId === 'SeamInfiltrator').currentHealth < 1_000);
 });
 
 test('active status effects use activeSkillTargeting', () => {
@@ -1266,12 +1613,13 @@ test('infiltration prioritises the backmost column over configured targeting', (
 });
 
 
-test('heatwave requires hasHeatwave and pulses around the attacker', () => {
+test('heatwave pulses around the caster and catches caster-adjacent infiltrators', () => {
   const run = (hasHeatwave) => {
     const solar = definition('HeatSource', {
       attack: 10,
       health: 1_000,
       range: 6,
+      targetingMode: 'Weakest',
       skills: [{
         type: 'Passive',
         title: 'Heatwave',
@@ -1282,26 +1630,27 @@ test('heatwave requires hasHeatwave and pulses around the attacker', () => {
         }
       }]
     });
-    const target = definition('HeatTarget', { attack: 1, health: 1_000 });
-    const nearAttacker = definition('HeatNearAttacker', { attack: 1, health: 1_000 });
+    const target = definition('HeatTarget', { attack: 1, health: 500 });
+    const nearCaster = definition('HeatNearCaster', { attack: 1, health: 1_000 });
     const nearTarget = definition('HeatNearTarget', { attack: 1, health: 1_000 });
-    const { combat, catalog } = setup([solar], [target, nearAttacker, nearTarget]);
+    const { combat, catalog } = setup([solar], [target, nearCaster, nearTarget]);
     const player = combat.state.dice.find((die) => die.typeId === 'HeatSource');
     const enemies = combat.state.dice.filter((die) => die.ownerId === 'enemy');
     player.gridPosition = { row: 2, col: 4 };
-    enemies[0].gridPosition = { row: 2, col: 0 };
-    enemies[1].gridPosition = { row: 1, col: 0 };
+    enemies[0].gridPosition = { row: 2, col: 2 };
+    enemies[1].gridPosition = { row: 1, col: 4 };
+    enemies[1].mana.infiltrated = 1;
     enemies[2].gridPosition = { row: 2, col: 1 };
     const resolution = resolve(combat, catalog);
     return {
-      nearAttacker: resolution.state.dice.find((die) => die.typeId === 'HeatNearAttacker').currentHealth,
+      nearCaster: resolution.state.dice.find((die) => die.typeId === 'HeatNearCaster').currentHealth,
       nearTarget: resolution.state.dice.find((die) => die.typeId === 'HeatNearTarget').currentHealth
     };
   };
 
-  assert.deepEqual(run(false), { nearAttacker: 1_000, nearTarget: 1_000 });
+  assert.deepEqual(run(false), { nearCaster: 1_000, nearTarget: 1_000 });
   const result = run(true);
-  assert.ok(result.nearAttacker < 1_000);
+  assert.ok(result.nearCaster < 1_000);
   assert.equal(result.nearTarget, 1_000);
 });
 
@@ -1464,6 +1813,30 @@ test('pip siphon heals from health actually removed, not raw overkill', () => {
   assert.equal(survivor.currentHealth, 50);
 });
 
+test('pip siphon history reports the die and actual health gained', () => {
+  const leech = definition('PipLeech', {
+    attack: 100,
+    health: 100,
+    range: 6,
+    skills: [{
+      type: 'Passive',
+      title: 'Odd Siphon',
+      description: '',
+      modifiers: { oddPipSiphonRate: 0.5 }
+    }]
+  });
+  const durable = definition('PipDurable', { attack: 1, health: 1_000, range: 1 });
+  const { combat, catalog } = setup([leech], [durable]);
+  const leechInstance = combat.state.dice.find((die) => die.typeId === 'PipLeech');
+  leechInstance.pips = 1;
+  leechInstance.currentHealth = 50;
+  const resolution = resolve(combat, catalog);
+  const healEvent = resolution.events.find((event) => event.kind === 'heal' && event.sourceId === leechInstance.instanceId);
+
+  assert.equal(healEvent?.text, 'PipLeech gains 50 health!');
+  assert.equal(healEvent?.amount, 50);
+});
+
 test('a non-positive attack count does not attack', () => {
   const weak = definition('NoAttacks', { attack: 100, health: 100 });
   const target = definition('AttackTarget', { attack: 1, health: 1_000 });
@@ -1542,6 +1915,35 @@ test('chain honors chainTargets and prefers the primary target row', () => {
   const uncapped = run(-1);
   assert.ok(uncapped.rowMate < 1_000);
   assert.ok(uncapped.diagonal < 1_000);
+});
+
+test('chain jumps across the connected boards to an infiltrator', () => {
+  const chainer = definition('ChainCrossSource', {
+    attack: 1,
+    health: 1_000,
+    range: 6,
+    targetingMode: 'Weakest',
+    skills: [{
+      type: 'Passive',
+      title: 'Chain',
+      description: '',
+      modifiers: { hasChain: true, chainDamage: 10, chainRange: 1, chainTargets: 1 }
+    }]
+  });
+  const target = definition('ChainCrossTarget', { attack: 1, health: 500 });
+  const crossBoard = definition('ChainCrossInfiltrator', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([chainer], [target, crossBoard]);
+  const sourceDie = combat.state.dice.find((die) => die.typeId === 'ChainCrossSource');
+  const targetDie = combat.state.dice.find((die) => die.typeId === 'ChainCrossTarget');
+  const crossBoardDie = combat.state.dice.find((die) => die.typeId === 'ChainCrossInfiltrator');
+  sourceDie.gridPosition = { row: 2, col: 3 };
+  targetDie.gridPosition = { row: 2, col: 0 };
+  crossBoardDie.gridPosition = { row: 2, col: 4 };
+  crossBoardDie.mana.infiltrated = 1;
+
+  const resolution = resolve(combat, catalog);
+  const chainVictim = resolution.state.dice.find((die) => die.typeId === 'ChainCrossInfiltrator');
+  assert.ok(chainVictim.currentHealth < 1_000);
 });
 
 test('active skills that require a target do not fire without one', () => {
@@ -2401,6 +2803,33 @@ test('untimed on-damaged shields survive the end of the round', () => {
   assert.equal(target.shieldHp, 20);
 });
 
+test('on-damaged shields scale with damage buffs', () => {
+  const plated = definition('Plated', {
+    attack: 1,
+    health: 1_000,
+    skills: [{
+      type: 'OnDamaged',
+      title: 'Heavy Plating',
+      description: '',
+      modifiers: { shield: 20 }
+    }]
+  });
+  const enemy = definition('Raider', { attack: 5, health: 1_000 });
+  const { combat, catalog } = setup([plated], [enemy]);
+  combat.state.diceCards.player.push({
+    key: 'Type Upgrade:Plated:Bronze',
+    title: 'Type Upgrade',
+    rarity: 'Bronze',
+    kind: 'Type Upgrade',
+    typeId: 'Plated'
+  });
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const target = resolution.state.dice.find((die) => die.typeId === 'Plated');
+
+  assert.equal(target.shieldHp, 30);
+});
+
 test('typed transform skill rows replace the base skill instead of merging it', () => {
   const shifter = definition('Shifter', {
     attack: 10,
@@ -2430,13 +2859,147 @@ test('typed transform skill rows replace the base skill instead of merging it', 
   const player = combat.state.dice.find((die) => die.typeId === 'Shifter');
   const wounded = combat.state.dice.find((die) => die.typeId === 'Wounded');
   player.pips = 1;
-  player.mana['Shift:0'] = 1;
+  player.mana['Shift:1'] = 1;
   wounded.currentHealth = 50;
 
   const resolution = resolve(combat, catalog);
 
   assert.equal(resolution.state.dice.find((die) => die.typeId === 'Target').currentHealth, 990);
   assert.equal(resolution.state.dice.find((die) => die.typeId === 'Wounded').currentHealth, 50);
+});
+
+test('target max health bonuses honor adjacent ally and foe checks', () => {
+  const target = definition('Target', { attack: 1, health: 1_000, range: 1 });
+  const damageFor = (flags, { ally = false, infiltrator = false } = {}) => {
+    const attacker = definition('AdjacentBonus', {
+      attack: 1,
+      health: 1_000,
+      range: 6,
+      skills: [{
+        type: 'Passive',
+        title: 'Lonely Dominion',
+        description: '',
+        modifiers: { targetMaxHpBonusRate: 0.1, ...flags }
+      }]
+    });
+    const allyDefinition = ally ? definition('Ally', { attack: 1, health: 1_000, range: 1 }) : undefined;
+    const infiltratorDefinition = infiltrator ? definition('Infiltrator', { attack: 1, health: 1_000, range: 1 }) : undefined;
+    const { combat, catalog } = setup(
+      allyDefinition ? [attacker, allyDefinition] : [attacker],
+      infiltratorDefinition ? [target, infiltratorDefinition] : [target]
+    );
+    const attackerDie = combat.state.dice.find((die) => die.typeId === 'AdjacentBonus');
+    if (infiltratorDefinition) {
+      const infiltratingDie = combat.state.dice.find((die) => die.typeId === 'Infiltrator');
+      infiltratingDie.mana = { ...infiltratingDie.mana, infiltrated: 1 };
+      infiltratingDie.gridPosition = { row: 0, col: 3 };
+    }
+    const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+    return resolution.events.find((event) => (
+      event.kind === 'damage' && event.sourceId === attackerDie.instanceId
+    ))?.amount ?? 0;
+  };
+
+  assert.ok(damageFor({}, { ally: true }) >= 100);
+  assert.ok(damageFor({ checkForAdjacentAllies: true }, { ally: true }) <= 2);
+  assert.ok(damageFor({ checkForAdjacentAllies: true }) >= 100);
+  assert.ok(damageFor({ checkForAdjacentFoes: true }, { infiltrator: true }) <= 2);
+  assert.ok(damageFor({ checkForAdjacentFoes: true }) >= 100);
+});
+
+test('target max health bonuses do not scale with damage multipliers or critical damage', () => {
+  const target = definition('Target', { attack: 1, health: 1_000, range: 1 });
+  const attacker = definition('AdjacentBonus', {
+    attack: 1,
+    health: 1_000,
+    range: 6,
+    skills: [{
+      type: 'Passive',
+      title: 'Lonely Dominion',
+      description: '',
+      modifiers: {
+        targetMaxHpBonusRate: 0.1,
+        criticalChanceIncrease: 1,
+        berserkThresholdRate: 1,
+        berserkDamageMultiplier: 5
+      }
+    }]
+  });
+  const { combat, catalog } = setup([attacker], [target]);
+  const attackerDie = combat.state.dice.find((die) => die.typeId === 'AdjacentBonus');
+  attackerDie.currentHealth = 1;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const damage = resolution.events.find((event) => (
+    event.kind === 'damage' && event.sourceId === attackerDie.instanceId
+  ))?.amount;
+
+  assert.equal(damage, 110);
+});
+
+test('target current health bonuses do not scale with damage multipliers or critical damage', () => {
+  const target = definition('Target', { attack: 1, health: 1_000, range: 1 });
+  const attacker = definition('CurrentHealthBonus', {
+    attack: 1,
+    health: 1_000,
+    range: 6,
+    skills: [{
+      type: 'Passive',
+      title: 'Crush Armor',
+      description: '',
+      modifiers: {
+        targetCurrentHpBonusRate: 0.5,
+        criticalChanceIncrease: 1,
+        berserkThresholdRate: 1,
+        berserkDamageMultiplier: 5
+      }
+    }]
+  });
+  const { combat, catalog } = setup([attacker], [target]);
+  const attackerDie = combat.state.dice.find((die) => die.typeId === 'CurrentHealthBonus');
+  attackerDie.currentHealth = 1;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const damage = resolution.events.find((event) => (
+    event.kind === 'damage' && event.sourceId === attackerDie.instanceId
+  ))?.amount;
+
+  assert.equal(damage, 510);
+});
+
+test('Giant Hunter bonuses stay proportional in PvP', () => {
+  const target = definition('Target', { attack: 1, health: 1_000, range: 1 });
+  const attacker = definition('GiantSlayer', {
+    attack: 1,
+    health: 1_000,
+    range: 6,
+    skills: [{
+      type: 'Passive',
+      title: 'Reckless',
+      description: '',
+      modifiers: {
+        criticalChanceIncrease: 1,
+        berserkThresholdRate: 1,
+        berserkDamageMultiplier: 5
+      }
+    }]
+  });
+  const { combat, catalog } = setup([attacker], [target]);
+  combat.state.diceCards.player.push({
+    key: 'Giant Hunter:Gold',
+    title: 'Giant Hunter',
+    rarity: 'Gold',
+    kind: 'Giant Hunter'
+  });
+  const attackerDie = combat.state.dice.find((die) => die.typeId === 'GiantSlayer');
+  attackerDie.currentHealth = 1;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const damage = resolution.events.find((event) => (
+    event.kind === 'damage' && event.sourceId === attackerDie.instanceId
+  ))?.amount;
+
+  assert.equal(damage, 40);
 });
 
 test('target health bonuses are reduced against boss dice like PvE', () => {
@@ -2609,7 +3172,7 @@ test('active rapid-fire adds passive rapid-fire increase and fires each shot', (
   });
   const target = definition('SlugfestTarget', { attack: 1, health: 1_000 });
   const { combat, catalog } = setup([shooter], [target]);
-  combat.state.dice.find((die) => die.typeId === 'SlugfestParity').mana['Slugfest:0'] = 1;
+  combat.state.dice.find((die) => die.typeId === 'SlugfestParity').mana['Slugfest:1'] = 1;
 
   const resolution = resolve(combat, catalog);
   const targetAfter = resolution.state.dice.find((die) => die.typeId === 'SlugfestTarget');
@@ -2659,4 +3222,108 @@ test('multi-tile attackers keep the range allowed by their range stat', () => {
   longReach.combat.state.dice.find((die) => die.typeId === 'RangeTarget').gridPosition = { row: 1, col: 0 };
   const longResolution = resolve(longReach.combat, longReach.catalog);
   assert.ok(longResolution.state.dice.find((die) => die.typeId === 'RangeTarget').currentHealth < 100);
+});
+
+test('server splash crosses connected boards from the struck target on every trigger', () => {
+  const run = (type) => {
+    const source = definition('AreaSource', {
+      attack: 1,
+      health: 1_000,
+      range: 6,
+      targetingMode: 'Weakest',
+      skills: [{
+        type,
+        title: 'Area',
+        description: '',
+        ...(type === 'Active' ? { manaNeeded: 1 } : {}),
+        modifiers: { hasSplash: true, splashDamage: 20, activeSkillTargeting: 'Weakest' }
+      }]
+    });
+    const target = definition('AreaTarget', { attack: 1, health: 500 });
+    const sameBoard = definition('AreaSameBoard', { attack: 1, health: 1_000 });
+    const crossBoard = definition('AreaCrossBoard', { attack: 1, health: 1_000 });
+    const wrongBoard = definition('AreaWrongBoard', { attack: 1, health: 1_000 });
+    const { combat, catalog } = setup([source], [target, sameBoard, crossBoard, wrongBoard]);
+    const sourceDie = combat.state.dice.find((die) => die.typeId === 'AreaSource');
+    const targetDie = combat.state.dice.find((die) => die.typeId === 'AreaTarget');
+    const sameBoardDie = combat.state.dice.find((die) => die.typeId === 'AreaSameBoard');
+    const crossBoardDie = combat.state.dice.find((die) => die.typeId === 'AreaCrossBoard');
+    const wrongBoardDie = combat.state.dice.find((die) => die.typeId === 'AreaWrongBoard');
+    sourceDie.gridPosition = { row: 0, col: 2 };
+    targetDie.gridPosition = { row: 2, col: 0 };
+    sameBoardDie.gridPosition = { row: 2, col: 1 };
+    crossBoardDie.gridPosition = { row: 2, col: 4 };
+    crossBoardDie.mana.infiltrated = 1;
+    wrongBoardDie.gridPosition = { row: 2, col: 2 };
+    wrongBoardDie.mana.infiltrated = 1;
+    if (type === 'Active') sourceDie.mana['Area:0'] = 1;
+
+    const resolution = resolve(combat, catalog);
+    return {
+      sameBoardHealth: resolution.state.dice.find((die) => die.typeId === 'AreaSameBoard').currentHealth,
+      crossBoardHealth: resolution.state.dice.find((die) => die.typeId === 'AreaCrossBoard').currentHealth,
+      wrongBoardHealth: resolution.state.dice.find((die) => die.typeId === 'AreaWrongBoard').currentHealth
+    };
+  };
+
+  for (const type of ['Active', 'CombatStart', 'Passive']) {
+    const splash = run(type);
+    assert.ok(splash.sameBoardHealth < 1_000, `${type} splash should hit the target board`);
+    assert.ok(splash.crossBoardHealth < 1_000, `${type} splash should hit across the connected seam`);
+    assert.equal(splash.wrongBoardHealth, 1_000, `${type} splash should skip foes outside the connected radius`);
+  }
+});
+
+test('server heatwave pulses from the caster across both connected boards on every trigger', () => {
+  const run = (type) => {
+    const source = definition('HeatCaster', {
+      attack: 1,
+      health: 1_000,
+      range: 6,
+      targetingMode: 'Weakest',
+      skills: [{
+        type,
+        title: 'Heatwave',
+        description: '',
+        ...(type === 'Active' ? { manaNeeded: 1 } : {}),
+        modifiers: { hasHeatwave: true, heatwaveDamage: 20, activeSkillTargeting: 'Weakest' }
+      }]
+    });
+    const target = definition('HeatTarget', { attack: 1, health: 500 });
+    const nearCaster = definition('HeatNearCaster', { attack: 1, health: 1_000 });
+    const nearTarget = definition('HeatNearTarget', { attack: 1, health: 1_000 });
+    const crossSeam = definition('HeatCrossSeam', { attack: 1, health: 1_000 });
+    const far = definition('HeatFar', { attack: 1, health: 1_000 });
+    const { combat, catalog } = setup([source], [target, nearCaster, nearTarget, crossSeam, far]);
+    const sourceDie = combat.state.dice.find((die) => die.typeId === 'HeatCaster');
+    const targetDie = combat.state.dice.find((die) => die.typeId === 'HeatTarget');
+    const nearCasterDie = combat.state.dice.find((die) => die.typeId === 'HeatNearCaster');
+    const nearTargetDie = combat.state.dice.find((die) => die.typeId === 'HeatNearTarget');
+    const crossSeamDie = combat.state.dice.find((die) => die.typeId === 'HeatCrossSeam');
+    const farDie = combat.state.dice.find((die) => die.typeId === 'HeatFar');
+    sourceDie.gridPosition = { row: 2, col: 4 };
+    targetDie.gridPosition = { row: 2, col: 2 };
+    nearCasterDie.gridPosition = { row: 1, col: 4 };
+    nearCasterDie.mana.infiltrated = 1;
+    nearTargetDie.gridPosition = { row: 2, col: 1 };
+    crossSeamDie.gridPosition = { row: 1, col: 0 };
+    farDie.gridPosition = { row: 2, col: 3 };
+    if (type === 'Active') sourceDie.mana['Heatwave:0'] = 1;
+
+    const resolution = resolve(combat, catalog);
+    return {
+      nearCasterHealth: resolution.state.dice.find((die) => die.typeId === 'HeatNearCaster').currentHealth,
+      nearTargetHealth: resolution.state.dice.find((die) => die.typeId === 'HeatNearTarget').currentHealth,
+      crossSeamHealth: resolution.state.dice.find((die) => die.typeId === 'HeatCrossSeam').currentHealth,
+      farHealth: resolution.state.dice.find((die) => die.typeId === 'HeatFar').currentHealth
+    };
+  };
+
+  for (const type of ['Active', 'CombatStart', 'Passive']) {
+    const result = run(type);
+    assert.ok(result.nearCasterHealth < 1_000, `${type} heatwave should hit a caster-adjacent infiltrator`);
+    assert.ok(result.crossSeamHealth < 1_000, `${type} heatwave should cross the seam from the caster`);
+    assert.equal(result.nearTargetHealth, 1_000, `${type} heatwave should not center on the struck target`);
+    assert.equal(result.farHealth, 1_000, `${type} heatwave should skip foes outside the caster radius`);
+  }
 });

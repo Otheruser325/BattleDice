@@ -1,6 +1,6 @@
-import type { DiceDefinition, DiceInstanceState, DiceSkillType, DiceStatusEffect, DiceTargetingMode } from '../types/game';
+import type { DiceDefinition, DiceInstanceState, DiceSkillModifier, DiceSkillType, DiceStatusEffect, DiceTargetingMode } from '../types/game';
 import { CHAIN_NO_TARGET_CAP, getChainTargetLimit, getPipMappedRate, resolvePipScaledDamage, getRuntimeSkillMeta, getRuntimeSkillMetaForTrigger, getValidSkillDefinitions, getStatusEffectDuration, getSkillLockClass, resolveSkillExtraAttacks, type DiceSkillRuntimeMeta } from './DiceSkills';
-import { getBoardSideCombatDistance, getGridChebyshevDistance } from './CombatRange';
+import { getBoardSideCombatDistance, getConnectedBoardDistance, getGridChebyshevDistance } from './CombatRange';
 import { formatCompact } from '../utils/FormatManager';
 import { secureChance, securePick } from '../utils/RandomManager';
 import { applyClassProgression } from './ClassProgression';
@@ -35,6 +35,63 @@ export function resolveCombatEndHealAmount(maxHealth: number, currentHealth: num
   return Math.min(getMaxHealthHealAmount(max, rate), missing);
 }
 
+export function resolveShieldGainAmount(
+  baseShield: number,
+  multipliers: { supportMultiplier: number; damageMultiplier: number }
+): number {
+  const base = Number.isFinite(baseShield) ? Math.max(0, baseShield) : 0;
+  if (base <= 0) return 0;
+  const support = Number.isFinite(multipliers.supportMultiplier) ? Math.max(0, multipliers.supportMultiplier) : 1;
+  const damage = Number.isFinite(multipliers.damageMultiplier) ? Math.max(0, multipliers.damageMultiplier) : 1;
+  return Math.max(1, Math.ceil(base * support * damage));
+}
+
+export function resolveMaxHpBasicAttackBonus(
+  meta: Pick<DiceSkillRuntimeMeta, 'targetMaxHpBonusRate' | 'checkForAdjacentAllies' | 'checkForAdjacentFoes'> | undefined,
+  targetMaxHealth: number,
+  isBoss: boolean,
+  hasAdjacentAlly: boolean,
+  hasAdjacentFoe: boolean
+): number {
+  if (meta?.targetMaxHpBonusRate === undefined) return 0;
+  const checksAllies = meta.checkForAdjacentAllies === true;
+  const checksFoes = meta.checkForAdjacentFoes === true;
+  if (checksAllies && hasAdjacentAlly) return 0;
+  if (checksFoes && hasAdjacentFoe) return 0;
+  const maxHealth = Number.isFinite(targetMaxHealth) ? Math.max(0, targetMaxHealth) : 0;
+  const rate = Number.isFinite(meta.targetMaxHpBonusRate) ? Math.max(0, meta.targetMaxHpBonusRate) : 0;
+  if (maxHealth <= 0 || rate <= 0) return 0;
+  const bossMitigation = isBoss ? 0.25 : 1;
+  return Math.max(1, Math.floor(maxHealth * rate * bossMitigation));
+}
+
+export interface SkillAdjacencyContext {
+  hasAdjacentAlly: boolean;
+  hasAdjacentFoe: boolean;
+}
+
+export function isSkillBlockedByAdjacency(
+  modifiers: DiceSkillModifier | undefined,
+  context: SkillAdjacencyContext
+): boolean {
+  return (modifiers?.checkForAdjacentAllies === true && context.hasAdjacentAlly)
+    || (modifiers?.checkForAdjacentFoes === true && context.hasAdjacentFoe);
+}
+
+export function applySkillAdjacencyConditions(
+  definition: DiceDefinition,
+  context: SkillAdjacencyContext
+): DiceDefinition {
+  const skills = definition.skills ?? [];
+  let changed = false;
+  const nextSkills = skills.map((skill) => {
+    if (!isSkillBlockedByAdjacency(skill.modifiers, context)) return skill;
+    changed = true;
+    return { ...skill, modifiers: {}, adjacencyBlocked: true };
+  });
+  return changed ? { ...definition, skills: nextSkills } : definition;
+}
+
 export function resolveHealingFeedback(
   maxHealth: number,
   currentHealth: number,
@@ -58,46 +115,6 @@ export function resolveMaxHealthGainCurrentHealth(
 }
 
 export type CombatFlowPhase = DiceSkillType | 'Attack';
-
-export function formatCombatSkillTypeLabel(skillType: DiceSkillType): string {
-  const label = skillType.replace(/([a-z])([A-Z])/g, '$1 $2');
-  return label;
-}
-
-export function formatCombatSkillLabel(sourceName: string, skillType: DiceSkillType): string {
-  return `${sourceName} (${formatCombatSkillTypeLabel(skillType)})`;
-}
-
-export function formatActiveSkillActionLabel(ownerName: string, dieName: string, skillTitle: string | undefined, details: string): string {
-  return `${ownerName} ${dieName} uses ${skillTitle?.trim() || 'active skill'}${details}!`;
-}
-
-export function formatCombatHealingActionLabel(
-  skillType: DiceSkillType | undefined,
-  targetName: string,
-  selfTarget = false
-): string {
-  const targetLabel = selfTarget ? 'itself' : targetName;
-  return skillType
-    ? `${formatCombatSkillTypeLabel(skillType)} heals ${targetLabel}`
-    : `Heals ${targetLabel}`;
-}
-
-export function formatCriticalSuffix(critical: boolean | undefined): string {
-  return critical ? ' (CRITICAL)' : '';
-}
-
-export function formatCombatAmount(amount: number, critical: boolean | undefined, resource?: string): string {
-  const label = resource?.trim();
-  return label
-    ? `${formatCompact(amount)} ${label}${formatCriticalSuffix(critical)}`
-    : `${formatCompact(amount)}${formatCriticalSuffix(critical)}`;
-}
-
-export function formatRicochetAggregationLabel(ownerName: string, dieName: string, action: 'attacks' | 'heals', amount: number, critical = false): string {
-  const resource = action === 'heals' ? 'healing' : 'damage';
-  return `${ownerName} ${dieName} ${action} for ${formatCombatAmount(amount, critical, `total ${resource}`)}`;
-}
 
 export interface CombatFlowContext {
   phase: CombatFlowPhase;
@@ -438,21 +455,34 @@ function getTargetingFootprintCells(
   return cells;
 }
 
-function getTargetingFootprintDistance(
-  first: DiceInstanceState,
-  second: DiceInstanceState,
-  footprintForDie?: (die: DiceInstanceState) => number
-): number {
-  let best = Number.POSITIVE_INFINITY;
-  getTargetingFootprintCells(first, footprintForDie).forEach((firstCell) => {
-    getTargetingFootprintCells(second, footprintForDie).forEach((secondCell) => {
-      best = Math.min(best, Math.max(
-        Math.abs(firstCell.row - secondCell.row),
-        Math.abs(firstCell.col - secondCell.col)
-      ));
-    });
-  });
-  return best;
+export function selectFoeAreaTargets(
+  attackerOwnerId: DiceInstanceState['ownerId'],
+  source: DiceInstanceState,
+  candidates: readonly DiceInstanceState[],
+  radius: number,
+  footprintForDie?: (die: DiceInstanceState) => number,
+  boardSideForDie?: (die: DiceInstanceState) => DiceInstanceState['ownerId']
+): DiceInstanceState[] {
+  const maxDistance = Math.max(0, Math.floor(radius));
+  return candidates.filter((candidate) =>
+    candidate.instanceId !== source.instanceId
+    && candidate.ownerId !== attackerOwnerId
+    && candidate.zone === 'board'
+    && !candidate.isDestroyed
+    && Boolean(candidate.gridPosition)
+    && getConnectedBoardDistance(source, candidate, boardSideForDie, footprintForDie) <= maxDistance
+  );
+}
+
+export function selectHeatwaveTargets(
+  caster: DiceInstanceState,
+  candidates: readonly DiceInstanceState[],
+  radius: number,
+  footprintForDie?: (die: DiceInstanceState) => number,
+  boardSideForDie?: (die: DiceInstanceState) => DiceInstanceState['ownerId']
+): DiceInstanceState[] {
+  if (!caster.gridPosition) return [];
+  return selectFoeAreaTargets(caster.ownerId, caster, candidates, radius, footprintForDie, boardSideForDie);
 }
 
 function addStatusApplication(
@@ -484,7 +514,7 @@ function addStatusApplication(
     duration,
     damage: poisonDamage,
     delta: meta.activeAttackDelta !== 0 ? meta.activeAttackDelta : meta.attackDelta,
-    rate: meta.armorShredRate,
+    rate: effect === 'ignition' ? meta.ignitionRate : meta.armorShredRate,
     maxStacks: meta.activeMaxStacks ?? meta.maxStacks,
     allFoes: meta.hitsAllFoes === true
   }];
@@ -536,8 +566,7 @@ export function executeRevengeSkillEffects(
 
 export function getCombatStartManaEffect(
   definition: DiceDefinition,
-  classLevel: number,
-  allyManaBonus = 0
+  classLevel: number
 ): CombatStartManaEffect | undefined {
   const skill = getValidSkillDefinitions(definition).find((candidate) => {
     if (candidate.type !== 'CombatStart' || !candidate.modifiers) return false;
@@ -551,7 +580,7 @@ export function getCombatStartManaEffect(
   const meta = getRuntimeSkillMeta({ ...definition, skills: [skill] }, undefined, true);
   return {
     selfGain: Math.max(0, Math.floor(meta.manaGain ?? 0)),
-    allyGain: Math.max(0, Math.floor((meta.allyManaGain ?? 0) + Math.max(0, allyManaBonus))),
+    allyGain: Math.max(0, Math.floor(meta.allyManaGain ?? 0)),
     foeGain: Math.max(0, Math.floor(meta.foeManaGain ?? 0)),
     steal: Math.max(0, Math.floor(meta.manaSteal ?? 0)),
     stealType: meta.manaStealType ?? 'enemy',
@@ -719,6 +748,7 @@ function getUnlockedSkillMeta(
 ): DiceSkillRuntimeMeta | undefined {
   const skills = getValidSkillDefinitions(definition);
   const eligible = skills.filter((skill, index) => {
+    if (skill.adjacencyBlocked === true) return false;
     if (index !== skillIndex && skillIndex !== undefined) return false;
     if (skill.type !== trigger) return false;
     const lockClass = getSkillLockClass(skill);
@@ -940,9 +970,10 @@ export function executeCombatStartSkillEffects(
   definition: DiceDefinition,
   classLevel: number,
   target?: DiceInstanceState,
-  boardSideTargets: DiceInstanceState[] = [],
+  foeTargets: DiceInstanceState[] = [],
   pips = 1,
-  footprintForDie?: (die: DiceInstanceState) => number
+  footprintForDie?: (die: DiceInstanceState) => number,
+  boardSideForDie?: (die: DiceInstanceState) => DiceInstanceState['ownerId']
 ): CombatStartResult {
   const result: CombatStartResult = { combatStartAuras: [] };
   const meta = getUnlockedSkillMeta(definition, classLevel, 'CombatStart');
@@ -957,8 +988,8 @@ export function executeCombatStartSkillEffects(
   if (!target?.gridPosition) return result;
 
   if (meta.hasSplash === true) {
-    const targets = boardSideTargets.filter((candidate) => candidate.instanceId !== target.instanceId && candidate.gridPosition
-      && getTargetingFootprintDistance(target, candidate, footprintForDie) <= 1);
+    const targets = foeTargets.filter((candidate) => candidate.instanceId !== target.instanceId && candidate.gridPosition
+      && getConnectedBoardDistance(target, candidate, boardSideForDie, footprintForDie) <= 1);
     if (targets.length > 0) {
       result.splashTargets = targets;
       result.splashDamageAmount = resolvePipScaledDamage(meta.splashDamage, definition.attack, meta.splashDamageRate, meta.splashDamageRatesByPip, pips);
@@ -974,11 +1005,11 @@ export function executeCombatStartSkillEffects(
         ? meta.chainRange
         : (typeof definition.range === 'number' && Number.isFinite(definition.range) ? definition.range : 1)
     ));
-    const chainCandidates = boardSideTargets
+    const chainCandidates = foeTargets
       .filter((candidate) => candidate.instanceId !== target.instanceId && Boolean(candidate.gridPosition))
       .map((candidate) => ({
         die: candidate,
-        distance: getTargetingFootprintDistance(target, candidate, footprintForDie)
+        distance: getConnectedBoardDistance(target, candidate, boardSideForDie, footprintForDie)
       }))
       .filter(({ distance }) => distance <= chainRange);
     const chainTarget = selectChainTarget(chainCandidates, meta.skillTargeting ?? meta.targetingMode ?? 'Nearest');
@@ -1083,10 +1114,11 @@ export function executePassiveSkillEffects(
   definition: DiceDefinition,
   classLevel: number,
   target: DiceInstanceState | undefined,
-  boardSideTargets: DiceInstanceState[],
+  foeTargets: DiceInstanceState[],
   pips = 1,
   passiveSkillIndex?: number,
-  footprintForDie?: (die: DiceInstanceState) => number
+  footprintForDie?: (die: DiceInstanceState) => number,
+  boardSideForDie?: (die: DiceInstanceState) => DiceInstanceState['ownerId']
 ): PassiveEffectResult {
   const result: PassiveEffectResult = {};
   const meta = getUnlockedSkillMeta(definition, classLevel, 'Passive', passiveSkillIndex);
@@ -1102,10 +1134,10 @@ export function executePassiveSkillEffects(
   addStatusApplication(result, meta, definition, attacker, target, pips);
 
   if (meta.hasSplash === true) {
-    const splashTargets = boardSideTargets.filter((die) =>
+    const splashTargets = foeTargets.filter((die) =>
       die.instanceId !== target.instanceId
       && die.gridPosition
-      && getTargetingFootprintDistance(target, die, footprintForDie) <= 1
+      && getConnectedBoardDistance(target, die, boardSideForDie, footprintForDie) <= 1
     );
     if (splashTargets.length > 0) {
       result.splashTargets = splashTargets;
@@ -1120,11 +1152,11 @@ export function executePassiveSkillEffects(
         : (typeof definition.range === 'number' && Number.isFinite(definition.range) ? definition.range : 1)
     ));
     const chainMode = meta.skillTargeting ?? meta.targetingMode ?? 'Nearest';
-    const chainCandidates = boardSideTargets
+    const chainCandidates = foeTargets
       .filter((die) => die.instanceId !== target.instanceId && Boolean(die.gridPosition) && Boolean(target.gridPosition))
       .map((die) => ({
         die,
-        distance: getTargetingFootprintDistance(target, die, footprintForDie)
+        distance: getConnectedBoardDistance(target, die, boardSideForDie, footprintForDie)
       }))
       .filter(({ distance }) => distance <= chainRange);
     const chainTarget = selectChainTarget(chainCandidates, chainMode);
@@ -1149,7 +1181,7 @@ export function executePassiveSkillEffects(
     for (let i = targetFootprint; i < targetFootprint + pierceRange; i++) {
       const row = target.gridPosition.row + rowStep * i;
       const col = target.gridPosition.col + colStep * i;
-      const hit = boardSideTargets.find((die) =>
+      const hit = foeTargets.find((die) =>
         die.instanceId !== target.instanceId
         && !hitIds.has(die.instanceId)
         && getTargetingFootprintCells(die, footprintForDie).some((cell) => cell.row === row && cell.col === col)

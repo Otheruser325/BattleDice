@@ -21,16 +21,22 @@ import { PALETTE, getLayout } from '../ui/theme';
 import type { DiceTypeId, DiceInstanceState, DiceDefinition, DiceTargetingMode, DicePoolInstance, DiceSkillType } from '../types/game';
 import { buildSkillIndex } from '../data/SkillLoader';
 import { CHAIN_NO_TARGET_CAP, getChainTargetLimit, getRuntimeSkillMeta, getRuntimeSkillMetaForTrigger, getValidSkillDefinitions, getStatusEffectDuration, getStatusEffectDurationFromModifiers, getSkillLockClass, getPipMappedRate, resolvePipScaledDamage, resolveScopeShotDamage, addScopeStack, gateMetaByRangeThreshold, isRangeThresholdSatisfied, getNuclearAreaDimensions } from '../systems/DiceSkills';
-import { clampDamageReduction, combineDamageReduction, CombatSkillOrchestrator, formatCombatSkillLabel, formatCombatSkillTypeLabel, formatActiveSkillActionLabel, formatCombatHealingActionLabel, formatRicochetAggregationLabel, formatCombatAmount, executeOnDamagedSkillEffects, executeOnDeathSkillEffects, executeOnKillSkillEffects, executeOnTransformedSkillEffects, executeCombatStartSkillEffects, executeCombatEndSkillEffects, executePassiveSkillEffects, executeActiveSkillEffects, executeRevengeSkillEffects, resolvePlagueSpawn, resolveReviveStats, resolveHealingFeedback, applySkillDamageModifiers, getCombatStartManaEffect, getCombatStartTauntEffect, getInfiltratorSkillEffect, chooseInfiltratorPlacement, canSkillStrikeFirst, getBasicAttackProjectileCount, getExecutionRhythmBoost, collectCombatStartAuras, computeCombatStartBonus, computeCombatStartFoeBonus, resolveCombatEndHealAmount, resolveMaxHealthGainCurrentHealth, type CombatFlowContext, type CombatFlowPhase } from '../systems/CombatSkills';
+import { clampDamageReduction, combineDamageReduction, CombatSkillOrchestrator, executeOnDamagedSkillEffects, executeOnDeathSkillEffects, executeOnKillSkillEffects, executeOnTransformedSkillEffects, executeCombatStartSkillEffects, executeCombatEndSkillEffects, executePassiveSkillEffects, executeActiveSkillEffects, executeRevengeSkillEffects, resolvePlagueSpawn, resolveReviveStats, resolveHealingFeedback, resolveShieldGainAmount, applySkillDamageModifiers, getCombatStartManaEffect, getCombatStartTauntEffect, getInfiltratorSkillEffect, chooseInfiltratorPlacement, canSkillStrikeFirst, getBasicAttackProjectileCount, getExecutionRhythmBoost, collectCombatStartAuras, computeCombatStartBonus, computeCombatStartFoeBonus, resolveCombatEndHealAmount, resolveMaxHealthGainCurrentHealth, resolveMaxHpBasicAttackBonus, applySkillAdjacencyConditions, isSkillBlockedByAdjacency, selectFoeAreaTargets, selectHeatwaveTargets, type CombatFlowContext, type CombatFlowPhase, type SkillAdjacencyContext } from '../systems/CombatSkills';
 import { getClassMultiplier, getBossClassMultiplier, applyClassProgression, applyStatModifiers, applyTransformStats, getClassScaledSkillDescription, resolvePoolDamage, resolveStatMultiplier, resolveStatValue, type SkillDescriptionContext } from '../systems/ClassProgression';
 import { getPoolDefinition, getPoolDefinitions } from '../data/pools';
-import { getCoveredEnemyColumns, getFootprintAdjustedRange, isWithinGridRadius } from '../systems/CombatRange';
+import { getClosestConnectedBoardOffset, getConnectedPlusPatternTiles, getCoveredEnemyColumns, getFootprintAdjustedRange, isWithinGridRadius } from '../systems/CombatRange';
+import { formatManaChargeDetails, splitActiveManaDrain, splitActiveManaGain } from '../systems/ActiveMana';
+import { CLASSIC_GAMEMODE } from '../systems/gamemodes/Classic';
+import { CombanityReplacementTracker, getCombanityCombo, isCombanityGamemode, isCombanitySummonDie, selectCombanityDice } from '../systems/gamemodes/Combanity';
+import { createDiceCardDraft, createDiceCardEnemyPick, getDiceCardModeDisplayName, isDiceCardGamemode } from '../systems/gamemodes/DiceCard';
+import { duplicateDualityDice, isDualityGamemode } from '../systems/gamemodes/Duality';
+import { getNecromancyLog, isNecromancyGamemode, isNecromancyInstance, resolveNecromancyTurn } from '../systems/gamemodes/Necromancy';
 import { SCENE_KEYS } from './sceneKeys';
 import { CasinoProgressStore } from '../systems/CasinoProgressStore';
 import { AUDIO_KEYS, AudioManager } from '../utils/AudioManager';
 import { AnimationManager } from '../utils/AnimationManager';
-import { canOfferDiceCards, getDiceCardInfo, getDiceCardRarityRoll, getDiceCardRuntimeContribution, normalizeDiceCardCarryover, resolveDiceCardMaxHealth, rollDiceCards, type DiceCard } from '../systems/DiceCards';
-import { DUNGEON_IGNITION_DURATION, applyDungeonCardStats, resolveIgnitionDamage, canShuffleDungeonCards, createDungeonCardState, ensureDungeonScopeMarks, getDungeonCardDamageMultiplier, getDungeonCardEffects, getDungeonCardKey, getDungeonCardKillsRequired, getDungeonCardPresentation, getDungeonCardShuffleCost, getDungeonCardStackCount, isDungeonCardUniqueDraw, normalizeDungeonCardState, pickDungeonCard, registerDungeonCardKills, removeDungeonCardHealth, resolveDungeonCardHealthAdjustment, resolveDungeonCarryoverAttack, resolveDungeonCarryoverHealth, rollDungeonCardChoices, type DungeonCard, type DungeonCardEffects, type DungeonCardState } from '../systems/DungeonCards';
+import { getDiceCardInfo, getDiceCardRuntimeContribution, normalizeDiceCardCarryover, resolveDiceCardMaxHealth, type DiceCard } from '../systems/DiceCards';
+import { DUNGEON_IGNITION_DURATION, applyDungeonCardStats, resolveIgnitionDamage, canShuffleDungeonCards, createDungeonCardState, ensureDungeonScopeMarks, getDungeonCardDamageMultiplier, getDungeonCardEffects, getDungeonCardKey, getDungeonCardKillsRequired, getDungeonCardPresentation, getDungeonCardShuffleCost, getDungeonCardStackCount, isDungeonCardUniqueDraw, normalizeDungeonCardState, pickDungeonCard, registerDungeonCardDefeat, removeDungeonCardHealth, resolveDungeonCardHealthAdjustment, resolveDungeonCarryoverAttack, resolveDungeonCarryoverHealth, rollDungeonCardChoices, selectCardSwarmTarget, type DungeonCard, type DungeonCardEffects, type DungeonCardState } from '../systems/DungeonCards';
 import { ProfileStore } from '../systems/ProfileStore';
 import { CalendarStore, LOGIN_REWARD_DAYS, LOGIN_REWARD_TOTAL_DAYS } from '../systems/CalendarStore';
 import { TransformState } from '../systems/TransformState';
@@ -45,7 +51,7 @@ import { getEquippedTalentIndex } from '../data/dice';
 import { isSkillListComingSoon } from '../systems/SkillOverlay';
 import { formatCompact, formatPercent } from '../utils/FormatManager';
 import { secureChance, securePick, secureRandom, secureRandomBetween } from '../utils/RandomManager';
-import { DUNGEON_DAILY_TICKETS, DUNGEON_MAX_WAVES, DUNGEON_REWARD_WAVES, canGrantDungeonCopyAmount, canUseDungeonCards, getDungeonDifficulty, getDungeonEliteDieSides, getDungeonEliteSkillMultiplier, getDungeonEnemyCriticalChance, getDungeonModifier, getDungeonMusicEffects, getDungeonNextWaveTurn, getDungeonStageReward, getDungeonSpeedMultiplier, getDungeonWaveSpec, normalizeDungeonCopyAmount, createDungeonSeededRng, pickDungeonCopyTypeId, pickDungeonEnemyTypeIds, rollDungeonSeededInt, resolveDungeonCarryoverInstanceIds, resolveDungeonWaveLoadout, type DungeonBossMinionType, type DungeonBossRole, type DungeonBossType, type DungeonCarryover, type DungeonCarryoverDie, type DungeonCarryoverEnemyDie, type DungeonCarryoverStatuses, type DungeonConfigSnapshot, type DungeonLoadoutEntry, type DungeonModifier, type DungeonRewardPart, type DungeonStageReward } from '../systems/DungeonEvent';
+import { DUNGEON_DAILY_TICKETS, DUNGEON_MAX_WAVES, DUNGEON_REWARD_WAVES, canGrantDungeonCopyAmount, canUseDungeonCards, getDungeonDifficulty, getDungeonEliteDieSides, getDungeonEliteSkillMultiplier, getDungeonEnemyCriticalChance, getDungeonModifier, getDungeonMusicEffects, getDungeonNextWaveTurn, getDungeonStageReward, getDungeonSpeedMultiplier, getDungeonWaveSpec, normalizeDungeonCopyAmount, createDungeonSeededRng, ensureDungeonSessionSeed, normalizeDungeonSessionSeed, resolveDungeonEncounterSeed, pickDungeonCopyTypeId, pickDungeonEnemyTypeIds, rollDungeonSeededInt, resolveDungeonCarryoverInstanceIds, resolveDungeonWaveLoadout, type DungeonBossMinionType, type DungeonBossRole, type DungeonBossType, type DungeonCarryover, type DungeonCarryoverDie, type DungeonCarryoverEnemyDie, type DungeonCarryoverStatuses, type DungeonConfigSnapshot, type DungeonLoadoutEntry, type DungeonModifier, type DungeonRewardPart, type DungeonStageReward } from '../systems/DungeonEvent';
 import { STATUS_EFFECT_VISUALS, StatusEffectStore, type StatusEffectApplication, type StatusEffectHooks, type StatusEffectTick } from '../systems/StatusEffects';
 import { getDungeonIntroForWave } from '../systems/DungeonIntros';
 import { getDungeonQuitRewardWave, getDungeonResultTransition } from '../systems/DungeonRunFlow';
@@ -53,7 +59,7 @@ import { getHardDailyEnemyClassLevel } from '../systems/DailyChallenges';
 import { CHALLENGE_RANDOM_MODIFIERS, canChallengeBeMarkedFailed, getChallengeClaimKey, getChallengeEnemyConfig, getChallengeRandomModifier, getChallengeReward, getChallengeStartConfig, getChallengeStatus, getChallengeStatusLabel, getChallengeUIConfig, getDailyChallengeKey, getDailyLoadoutMode, getDailySeededIndex, getDailySeededRange, getDailyTopProfileDice, getDailyUsesRandomClassUps, hasChallengeRewardClaimed, isHardDaily, markChallengeRewardClaimed, setChallengeStatus, type ChallengeKey, type ChallengeMode } from '../systems/ChallengeStore';
 import { applyDungeonCardSpendRefund, beginDungeonCardSpend, clearDungeonCardSpend, clearDungeonRun, consumeDungeonTicket, discardDungeonRunCache, getDungeonCardSpend, getDungeonDevState, getDungeonEventWindowForScene, getDungeonProgress, getDungeonRun, markDungeonCardSpendDebited, recordDungeonBestWave, saveDungeonRun } from '../systems/DungeonStore';
 import { COMBAT_TIME_LIMIT_MS, getCombatTimeSpeedMultiplier, scaleAnimationDuration } from '../systems/CombatPacing';
-import { formatTurnWaveLabel, getDicePreviewScrollMetrics } from '../systems/ArenaHud';
+import { formatSiphonHealLine, formatTurnWaveLabel, formatActiveSkillActionLabel, formatBasicHealActionLabel, formatHealingActionDetail, formatRicochetAggregationLabel, formatCombatAmount, getCombatLogCriticalKind, getDicePreviewScrollMetrics, formatReverseIndicatorText, resolveReverseIndicatorColor } from '../systems/ArenaHud';
 
 
 type MatchResultStage = 'victory' | 'defeat' | 'draw';
@@ -169,6 +175,7 @@ export class ArenaScene extends Phaser.Scene {
     player: { multiplier: 1, reduction: 0, label: 'Classic' },
     enemy: { multiplier: 1, reduction: 0, label: 'Classic' }
   };
+  private combanityReplacementTrackers: Map<'player' | 'enemy', CombanityReplacementTracker> = new Map();
   private damageReductionByInstance: Map<string, number> = new Map();
   private criticalDamageTextByInstance: Set<string> = new Set();
   private readonly transforms = new TransformState({
@@ -280,6 +287,7 @@ export class ArenaScene extends Phaser.Scene {
   private royalObedienceRateByOwner: Record<'player' | 'enemy', number> = { player: 0, enemy: 0 };
   private crowdAttackByOwner: Record<'player' | 'enemy', { damage: number; reduction: number }> = { player: { damage: 0, reduction: 0 }, enemy: { damage: 0, reduction: 0 } };
   private assassinBoostAttacksByInstance: Map<string, number> = new Map();
+  private infiltrationFirstHitAppliedByInstance: Set<string> = new Set();
   private specialSkillAttackDepth = 0;
   private diceCardPicksUsed = 0;
   private readonly multiplayerClient = new ArenaMultiplayerClient();
@@ -302,7 +310,8 @@ export class ArenaScene extends Phaser.Scene {
   private dungeonBossMinionType: DungeonBossMinionType | null = null;
   private dungeonEnemyClasses: number[] = [];
   private dungeonEventKey = '';
-  private dungeonModifier: DungeonModifier = 'Classic';
+  private dungeonSessionSeed = '';
+  private dungeonModifier: DungeonModifier = CLASSIC_GAMEMODE;
   private dungeonRunActive = false;
   private dungeonResultContainer: Phaser.GameObjects.Container | null = null;
   private dungeonConfigSnapshot: DungeonConfigSnapshot | null = null;
@@ -443,6 +452,7 @@ export class ArenaScene extends Phaser.Scene {
       player: { multiplier: 1, reduction: 0, label: 'Classic' },
       enemy: { multiplier: 1, reduction: 0, label: 'Classic' }
     };
+    this.combanityReplacementTrackers.clear();
     this.damageReductionByInstance.clear();
     this.diceRolled = false;
     this.currentHandOrder = [];
@@ -466,7 +476,8 @@ export class ArenaScene extends Phaser.Scene {
     this.dungeonBossMinionType = null;
     this.dungeonEnemyClasses = [];
     this.dungeonEventKey = '';
-    this.dungeonModifier = 'Classic';
+    this.dungeonSessionSeed = '';
+    this.dungeonModifier = CLASSIC_GAMEMODE;
     this.dungeonRunActive = false;
     this.dungeonSaveWarningShown = false;
     this.dungeonVictoryPending = false;
@@ -522,9 +533,11 @@ export class ArenaScene extends Phaser.Scene {
     this.multiplayerDiceCardDraftOpen = false;
     this.resetDiceCardRuntimeEffects();
     this.assassinBoostAttacksByInstance.clear();
+    this.infiltrationFirstHitAppliedByInstance.clear();
     this.specialSkillAttackDepth = 0;
     this.combatOrchestrator.clear();
     this.infiltratedBoardSideByInstance.clear();
+    this.infiltrationFirstHitAppliedByInstance.clear();
     this.chainedByInstance.clear();
     this.hitDuringAttackAction.clear();
     this.persistentLockSourceIds.clear();
@@ -609,7 +622,7 @@ export class ArenaScene extends Phaser.Scene {
     const { width, height } = this.scale;
     const centerX = width / 2;
     const centerY = height / 2;
-    const eventTileY = getLayout(this).content.y + 59;
+    const eventTileY = getLayout(this).content.y + 64;
 
     this.uiContainer = this.add.container(0, 0);
 
@@ -651,7 +664,7 @@ export class ArenaScene extends Phaser.Scene {
     playButton.on('pointerdown', () => this.openModeSelectModal());
 
     const loginRewardComplete = CalendarStore.isComplete(this);
-    const loginBtnX = width - 108;
+    const loginBtnX = width - 98;
     const loginBtnY = eventTileY;
     const loginRewardBtn = this.add.rectangle(loginBtnX, loginBtnY, 118, 118, loginRewardComplete ? 0x3e4f5c : 0xf4b860, 0.96)
       .setStrokeStyle(2, loginRewardComplete ? 0x8ea1b2 : 0xffffff);
@@ -681,16 +694,16 @@ export class ArenaScene extends Phaser.Scene {
     const dungeonObjects: Phaser.GameObjects.GameObject[] = [];
     if (dungeonVisible) {
       const dungeonLive = Boolean(savedDungeonRun) || (dungeonEvent.active && dungeonTickets > 0);
-      const dungeonBtn = this.add.rectangle(108, eventTileY, 118, 118, dungeonLive ? 0xc96b3a : 0x3e4f5c, 0.96)
+      const dungeonBtn = this.add.rectangle(98, eventTileY, 118, 118, dungeonLive ? 0xc96b3a : 0x3e4f5c, 0.96)
         .setStrokeStyle(2, dungeonLive ? 0xffd7a3 : 0x8ea1b2)
         .setInteractive({ useHandCursor: true });
-      const dungeonLabel = this.add.text(108, eventTileY - 18, 'DUNGEONS', {
+      const dungeonLabel = this.add.text(98, eventTileY - 18, 'DUNGEONS', {
         fontFamily: 'Orbitron',
         fontSize: '14px',
         color: dungeonLive ? '#fff7e8' : '#c8d2da',
         align: 'center'
       }).setOrigin(0.5);
-      const dungeonSub = this.add.text(108, eventTileY + 24, savedDungeonRun ? `WAVE ${savedDungeonRun.wave}/${DUNGEON_MAX_WAVES}` : `${dungeonTickets}/${DUNGEON_DAILY_TICKETS} TICKETS`, {
+      const dungeonSub = this.add.text(98, eventTileY + 24, savedDungeonRun ? `WAVE ${savedDungeonRun.wave}/${DUNGEON_MAX_WAVES}` : `${dungeonTickets}/${DUNGEON_DAILY_TICKETS} TICKETS`, {
         fontFamily: 'Orbitron',
         fontSize: '10px',
         color: dungeonLive ? '#ffe3b8' : '#c8d2da'
@@ -1225,9 +1238,10 @@ export class ArenaScene extends Phaser.Scene {
 
   private hasStrikeFirstSkill(definition: DiceDefinition | undefined, die?: DiceInstanceState): boolean {
     if (!definition) return false;
+    const effectiveDefinition = die ? this.getConditionedDefinitionForInstance(die, definition) ?? definition : definition;
     const classLevel = die ? this.instanceClassLevels.get(die.instanceId) ?? 1 : 1;
-    if (die && getInfiltratorSkillEffect(definition, classLevel) && !this.infiltratedBoardSideByInstance.has(die.instanceId)) return false;
-    return canSkillStrikeFirst(definition, classLevel);
+    if (die && getInfiltratorSkillEffect(effectiveDefinition, classLevel) && !this.infiltratedBoardSideByInstance.has(die.instanceId)) return false;
+    return canSkillStrikeFirst(effectiveDefinition, classLevel);
   }
 
   private openLoginRewardModal() {
@@ -1365,6 +1379,7 @@ export class ArenaScene extends Phaser.Scene {
       carryover,
       config: this.dungeonConfigSnapshot,
       loadout: this.dungeonLoadoutSnapshot ?? undefined,
+      sessionSeed: this.dungeonSessionSeed || undefined,
       savedAt: Date.now()
     });
     if (!saved && !this.dungeonSaveWarningShown) {
@@ -1492,11 +1507,19 @@ export class ArenaScene extends Phaser.Scene {
     return AUDIO_KEYS.arenaMusic;
   }
 
+  private createDungeonSessionSeed(): string {
+    const first = secureRandomBetween(0, 0x7fffffff).toString(36);
+    const second = secureRandomBetween(0, 0x7fffffff).toString(36);
+    return `${Date.now().toString(36)}-${first}-${second}`;
+  }
+
   private startDungeonWave(wave: number, options: { resuming?: boolean; ticketPurchase?: boolean } = {}) {
     this.dungeonEnemyCarryover = null;
+    const resuming = options.resuming === true;
+    if (!resuming) this.dungeonSessionSeed = ensureDungeonSessionSeed(this.dungeonSessionSeed, () => this.createDungeonSessionSeed());
     if (wave <= 1) {
       this.dungeonSaveWarningShown = false;
-      if (options.resuming === true) {
+      if (resuming) {
         this.dungeonCardState = this.dungeonCarryover?.dungeonCards
           ? normalizeDungeonCardState(this.dungeonCarryover.dungeonCards)
           : createDungeonCardState();
@@ -1508,7 +1531,7 @@ export class ArenaScene extends Phaser.Scene {
     } else if (this.dungeonCarryover?.dungeonCards) {
       this.dungeonCardState = normalizeDungeonCardState(this.dungeonCarryover.dungeonCards);
     }
-    const spec = getDungeonWaveSpec(wave, this.dungeonEventKey);
+    const spec = getDungeonWaveSpec(wave, this.dungeonEventKey, this.dungeonSessionSeed);
     this.dungeonWave = spec.wave;
     this.settleDungeonCardSpendRefund(this.dungeonCarryover);
     this.dungeonCardState = ensureDungeonScopeMarks(this.dungeonCardState, this.getDungeonScopeMarkRng());
@@ -1525,8 +1548,8 @@ export class ArenaScene extends Phaser.Scene {
     this.configUseLevelling = true;
     this.dungeonLoadoutSnapshot = resolveDungeonWaveLoadout({
       wave,
-      resuming: options.resuming === true,
-      currentLoadout: wave <= 1 && !options.resuming ? this.captureDungeonLoadoutSnapshot() : [],
+      resuming,
+      currentLoadout: wave <= 1 && !resuming ? this.captureDungeonLoadoutSnapshot() : [],
       savedLoadout: this.dungeonLoadoutSnapshot
     });
     this.turnLimit = -1;
@@ -2161,6 +2184,7 @@ export class ArenaScene extends Phaser.Scene {
         if (activeRun) {
           this.dungeonConfigSnapshot = activeRun.config;
           this.dungeonEventKey = activeRun.eventKey;
+          this.dungeonSessionSeed = normalizeDungeonSessionSeed(activeRun.sessionSeed);
           this.dungeonWave = activeRun.wave;
           this.dungeonCarryover = activeRun.carryover;
           this.dungeonLoadoutSnapshot = activeRun.loadout ?? null;
@@ -2181,6 +2205,7 @@ export class ArenaScene extends Phaser.Scene {
           };
         }
         this.dungeonEventKey = latestEvent.eventKey;
+        this.dungeonSessionSeed = this.createDungeonSessionSeed();
         this.startDungeonWave(1, { ticketPurchase: true });
       });
     }
@@ -2256,7 +2281,7 @@ export class ArenaScene extends Phaser.Scene {
         ? 'CLAIMED'
         : this.singleplayer.isFirstWinEligible()
           ? 'UNCLAIMED'
-          : 'DISABLED IN RANDOM MODES';
+          : 'NOT AVAILABLE';
       rewardHint.setText(`Selected: ${selected.label}  •  First-win reward ${selected.reward} (${firstWinStatus})`);
     };
 
@@ -2644,6 +2669,7 @@ export class ArenaScene extends Phaser.Scene {
     const selectedDungeonBossMinionType = this.dungeonBossMinionType;
     const selectedDungeonEnemyClasses = [...this.dungeonEnemyClasses];
     const selectedDungeonEventKey = this.dungeonEventKey;
+    const selectedDungeonSessionSeed = this.dungeonSessionSeed;
     const selectedDungeonModifier = this.dungeonModifier;
     const selectedDungeonRunActive = this.dungeonRunActive;
 
@@ -2664,6 +2690,7 @@ export class ArenaScene extends Phaser.Scene {
     this.dungeonBossMinionType = selectedDungeonBossMinionType;
     this.dungeonEnemyClasses = selectedDungeonEnemyClasses;
     this.dungeonEventKey = selectedDungeonEventKey;
+    this.dungeonSessionSeed = selectedDungeonSessionSeed;
     this.dungeonModifier = selectedDungeonModifier;
     this.dungeonRunActive = selectedDungeonRunActive;
     this.combatLogMatchId += 1;
@@ -2945,16 +2972,11 @@ export class ArenaScene extends Phaser.Scene {
       this.activeRandomModifier = this.activeChallenge === 'dungeon'
         ? this.dungeonModifier
         : getChallengeRandomModifier(this.activeChallenge, this.activeDailyKey)
-        ?? (CHALLENGE_RANDOM_MODIFIERS[Phaser.Math.Between(0, CHALLENGE_RANDOM_MODIFIERS.length - 1)] ?? 'Classic');
-      if (this.activeRandomModifier === 'Duality') {
+        ?? (CHALLENGE_RANDOM_MODIFIERS[Phaser.Math.Between(0, CHALLENGE_RANDOM_MODIFIERS.length - 1)] ?? CLASSIC_GAMEMODE);
+      if (isDualityGamemode(this.activeRandomModifier)) {
         this.gameState = {
           ...this.gameState,
-          dice: this.gameState.dice.flatMap((die) => {
-            if (die.ownerId !== 'player' && die.ownerId !== 'enemy') return [die];
-            if (this.activeChallenge === 'dungeon' && die.ownerId !== 'player') return [die];
-            const copy = { ...die, instanceId: `${die.instanceId}:dual`, zone: 'hand' as const, gridPosition: undefined };
-            return [die, copy];
-          })
+          dice: duplicateDualityDice(this.gameState.dice, { playerOnly: this.activeChallenge === 'dungeon' })
         };
       }
     }
@@ -2983,6 +3005,7 @@ export class ArenaScene extends Phaser.Scene {
     this.applyDungeonCarryover();
     this.generateEnemyPositions();
     if (this.activeChallenge === 'dungeon') this.applyDungeonEnemyCarryover();
+    this.initializeCombanityReplacementTrackers();
 
     if (this.activeChallenge === 'dungeon') {
       await this.maybeRunDiceCardDraft(false);
@@ -3011,7 +3034,7 @@ export class ArenaScene extends Phaser.Scene {
 
     this.debug.log('Battle initialized', { turn: this.gameState.turn, playerCount: playerDefs.length, enemyCount: enemyDefs.length });
     if (this.configRandomMode) {
-      const modifierName = this.getRandomModeDisplayName(this.activeRandomModifier ?? 'Classic');
+      const modifierName = this.getRandomModeDisplayName(this.activeRandomModifier ?? CLASSIC_GAMEMODE);
       this.writeCombatLog(this.activeChallenge === 'dungeon'
         ? `Dungeon Modifier: ${modifierName} — active for your dice only.`
         : `Random Mode: ${modifierName} selected.`);
@@ -3044,7 +3067,7 @@ export class ArenaScene extends Phaser.Scene {
     if (!this.sys.isActive()) return;
     if (this.isMultiplayerMatch && this.multiplayerMatch?.matchId === setup.matchId) {
       this.multiplayer.updateMatch(setup);
-      this.activeRandomModifier = setup.rules.randomMode ? setup.rules.randomModifier ?? 'Classic' : null;
+      this.activeRandomModifier = setup.rules.randomMode ? setup.rules.randomModifier ?? CLASSIC_GAMEMODE : null;
       this.dicePips = new Map(Object.entries(setup.pips ?? {}));
       this.enemyDicePips = new Map(Object.entries(setup.pips ?? {}));
       this.applyServerAuthoritativeState(setup.state, setup.classLevels, setup.talentIndices);
@@ -3066,13 +3089,13 @@ export class ArenaScene extends Phaser.Scene {
     this.turnLimit = setup.rules.turnLimit;
     this.activeChallenge = null;
     this.activeDailyKey = '';
-    this.activeRandomModifier = setup.rules.randomMode ? setup.rules.randomModifier ?? 'Classic' : null;
+    this.activeRandomModifier = setup.rules.randomMode ? setup.rules.randomModifier ?? CLASSIC_GAMEMODE : null;
     AlertManager.toast(this, { type: 'success', message: `Matched with ${this.enemyDisplayName}.` });
     this.startGame();
   }
 
   private initializeMultiplayerBattle(setup: ArenaMultiplayerMatchSetup) {
-    this.activeRandomModifier = setup.rules.randomMode ? setup.rules.randomModifier ?? 'Classic' : null;
+    this.activeRandomModifier = setup.rules.randomMode ? setup.rules.randomModifier ?? CLASSIC_GAMEMODE : null;
     this.gameState = {
       turn: setup.state.turn,
       combatPhase: setup.state.combatPhase,
@@ -3130,6 +3153,7 @@ export class ArenaScene extends Phaser.Scene {
     this.createCombatUI();
     this.updateCombatButtonState();
     this.applyMultiplayerDiceCardState(setup.diceCards, setup.diceCardOffer, setup.turn, setup.diceCardPicksUsed);
+    this.initializeCombanityReplacementTrackers();
     this.refreshMultiplayerCombanityBonuses();
     this.renderDiceCardInfoPanel();
     this.renderDice();
@@ -3141,7 +3165,7 @@ export class ArenaScene extends Phaser.Scene {
       this.writeCombatLog('Loadouts and class levels were randomised by the server for this match.');
     }
     if (setup.rules.randomMode) {
-      this.writeCombatLog(`Random Mode: ${this.getRandomModeDisplayName(setup.rules.randomModifier ?? 'Classic')}.`);
+      this.writeCombatLog(`Random Mode: ${this.getRandomModeDisplayName(setup.rules.randomModifier ?? CLASSIC_GAMEMODE)}.`);
     }
     this.restoreMultiplayerCombatRecord(setup.record);
     this.debug.log('Multiplayer battle initialized', { matchId: setup.matchId, turn: setup.state.turn, selfOwner: setup.selfOwner });
@@ -3369,12 +3393,41 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private getRandomModeDisplayName(modifier: RandomModeModifier): string {
-    return modifier === 'DiceCard' ? 'Dice Card' : modifier;
+    return isDiceCardGamemode(modifier) ? getDiceCardModeDisplayName() : modifier;
   }
 
   private getDefinitionForInstance(die: DiceInstanceState): DiceDefinition | undefined {
     const definition = this.instanceDefinitionOverrides.get(die.instanceId) ?? this.definitions.get(die.typeId);
     return definition ? this.applyDungeonCardDefinitionForOwner(definition, die.ownerId, this.instanceClassLevels.get(die.instanceId) ?? 1) : undefined;
+  }
+
+  private getSkillAdjacencyContext(die: DiceInstanceState): SkillAdjacencyContext {
+    return { hasAdjacentAlly: this.hasAdjacentAlly(die), hasAdjacentFoe: this.hasAdjacentFoe(die) };
+  }
+
+  private getConditionedDefinitionForInstance(die: DiceInstanceState, definition = this.getDefinitionForInstance(die)): DiceDefinition | undefined {
+    if (!definition) return undefined;
+    const hasAdjacencyCondition = getValidSkillDefinitions(definition).some((skill) =>
+      skill.modifiers?.checkForAdjacentAllies === true || skill.modifiers?.checkForAdjacentFoes === true
+    );
+    if (!hasAdjacencyCondition) return definition;
+    return applySkillAdjacencyConditions(definition, this.getSkillAdjacencyContext(die));
+  }
+
+  private isSkillSlotBlockedByAdjacency(
+    die: DiceInstanceState,
+    definition: DiceDefinition,
+    trigger: DiceSkillType,
+    skillIndex?: number
+  ): boolean {
+    const skills = getValidSkillDefinitions(definition);
+    const skill = skillIndex === undefined
+      ? skills.find((candidate) => candidate.type === trigger)
+      : skills[skillIndex]?.type === trigger ? skills[skillIndex] : undefined;
+    if (!skill) return false;
+    const modifiers = skill.modifiers;
+    if (modifiers?.checkForAdjacentAllies !== true && modifiers?.checkForAdjacentFoes !== true) return false;
+    return isSkillBlockedByAdjacency(modifiers, this.getSkillAdjacencyContext(die));
   }
 
   private applyDungeonCardDefinitionForOwner(definition: DiceDefinition, ownerId: DiceInstanceState['ownerId'], classLevel = 1): DiceDefinition {
@@ -3534,9 +3587,7 @@ export class ArenaScene extends Phaser.Scene {
       const markerStart = match.index;
       const prefix = entry.slice(0, markerStart);
       const amountMatch = /([+\-]?\d[\d,.]*)(?:\s+[A-Za-z]+){0,2}\s*(?:\(\s*)?$/.exec(prefix);
-      const contextStart = Math.max(prefix.lastIndexOf(';'), prefix.lastIndexOf('!')) + 1;
-      const context = entry.slice(contextStart, markerStart);
-      const color = /\bheal(?:s|ing)?\b|\bhealth\b/i.test(context) ? '#7dff9f' : '#ff6b6b';
+      const color = getCombatLogCriticalKind(entry, markerStart) === 'healing' ? '#7dff9f' : '#ff6b6b';
       const markerEnd = markerStart + match[0].length;
       spans.push({
         start: amountMatch ? markerStart - amountMatch[0].length : markerStart,
@@ -3792,16 +3843,6 @@ export class ArenaScene extends Phaser.Scene {
     this.getFootprintCells(first, first.gridPosition, firstFootprint).forEach((firstCell) => {
       this.getFootprintCells(second, second.gridPosition, secondFootprint).forEach((secondCell) => {
         best = Math.min(best, Math.abs(firstCell.col - secondCell.col));
-      });
-    });
-    return best;
-  }
-
-  private getFootprintRowDistance(first: DiceInstanceState, second: DiceInstanceState): number {
-    let best = Number.POSITIVE_INFINITY;
-    this.getFootprintCells(first).forEach((firstCell) => {
-      this.getFootprintCells(second).forEach((secondCell) => {
-        best = Math.min(best, Math.abs(firstCell.row - secondCell.row));
       });
     });
     return best;
@@ -4118,28 +4159,31 @@ export class ArenaScene extends Phaser.Scene {
     if (!definition) return false;
     const meta = getRuntimeSkillMetaForTrigger(definition, 'Passive');
     const currentTurn = this.gameState.turn;
-    const cooldownUntilTurn = this.reverseCooldownUntilTurnByInstance.get(reverseDie.instanceId);
-    if (cooldownUntilTurn !== undefined && currentTurn < cooldownUntilTurn) {
-      this.writeCombatLog(`${this.getCombatDieName(reverseDie)} is recovering and cannot reverse pips this turn.`);
-      this.returnDieToHand(container, reverseDie.instanceId);
-      return true;
-    }
-    if (cooldownUntilTurn !== undefined) {
-      this.reverseCooldownUntilTurnByInstance.delete(reverseDie.instanceId);
-      this.reverseUsesByInstance.delete(reverseDie.instanceId);
-    }
-    const lastUsedTurn = this.reverseLastUsedTurnByInstance.get(reverseDie.instanceId);
-    if (lastUsedTurn === currentTurn) {
-      this.writeCombatLog(`${this.getCombatDieName(reverseDie)} can only reverse pips once per turn.`);
-      this.returnDieToHand(container, reverseDie.instanceId);
-      return true;
-    }
-    const reverseLimit = meta.reverseLimit;
+    const unlimited = meta.reverseLimit === -1;
+    const reverseLimit = unlimited ? undefined : meta.reverseLimit;
     const uses = this.reverseUsesByInstance.get(reverseDie.instanceId) ?? 0;
-    if (reverseLimit !== undefined && uses >= reverseLimit) {
-      this.writeCombatLog(`${this.getCombatDieName(reverseDie)} has exhausted its reverse exchanges.`);
-      this.returnDieToHand(container, reverseDie.instanceId);
-      return true;
+    if (!unlimited) {
+      const cooldownUntilTurn = this.reverseCooldownUntilTurnByInstance.get(reverseDie.instanceId);
+      if (cooldownUntilTurn !== undefined && currentTurn < cooldownUntilTurn) {
+        this.writeCombatLog(`${this.getCombatDieName(reverseDie)} is recovering and cannot reverse pips this turn.`);
+        this.returnDieToHand(container, reverseDie.instanceId);
+        return true;
+      }
+      if (cooldownUntilTurn !== undefined) {
+        this.reverseCooldownUntilTurnByInstance.delete(reverseDie.instanceId);
+        this.reverseUsesByInstance.delete(reverseDie.instanceId);
+      }
+      const lastUsedTurn = this.reverseLastUsedTurnByInstance.get(reverseDie.instanceId);
+      if (lastUsedTurn === currentTurn) {
+        this.writeCombatLog(`${this.getCombatDieName(reverseDie)} can only reverse pips once per turn.`);
+        this.returnDieToHand(container, reverseDie.instanceId);
+        return true;
+      }
+      if (reverseLimit !== undefined && uses >= reverseLimit) {
+        this.writeCombatLog(`${this.getCombatDieName(reverseDie)} has exhausted its reverse exchanges.`);
+        this.returnDieToHand(container, reverseDie.instanceId);
+        return true;
+      }
     }
 
     const reversePips = this.getPipsForDie(reverseDie);
@@ -4154,19 +4198,21 @@ export class ArenaScene extends Phaser.Scene {
     const reverseDefinition = this.getDefinitionForInstance(reverseDie);
     const reverseMeta = reverseDefinition ? getRuntimeSkillMeta(reverseDefinition) : undefined;
     if (reverseMeta?.skillSfxKey) AudioManager.playSfx(this, reverseMeta.skillSfxKey);
-	this.transforms.reconcilePipTriggeredTransform(reverseDie, targetPips);
+	    this.transforms.reconcilePipTriggeredTransform(reverseDie, targetPips);
     this.transforms.reconcilePipTriggeredTransform(target, reversePips);
-    this.reverseLastUsedTurnByInstance.set(reverseDie.instanceId, currentTurn);
-    const nextUses = uses + 1;
-    if (reverseLimit !== undefined) {
-      this.reverseUsesByInstance.set(reverseDie.instanceId, nextUses);
-      if (nextUses >= reverseLimit) {
-        const cooldownTurns = Math.max(0, Math.floor(meta.reverseCooldown ?? 1));
-        if (cooldownTurns > 0) {
-          this.reverseCooldownUntilTurnByInstance.set(reverseDie.instanceId, currentTurn + cooldownTurns);
-        } else {
-          this.reverseCooldownUntilTurnByInstance.delete(reverseDie.instanceId);
-          this.reverseUsesByInstance.delete(reverseDie.instanceId);
+    if (!unlimited) {
+      this.reverseLastUsedTurnByInstance.set(reverseDie.instanceId, currentTurn);
+      const nextUses = uses + 1;
+      if (reverseLimit !== undefined) {
+        this.reverseUsesByInstance.set(reverseDie.instanceId, nextUses);
+        if (nextUses >= reverseLimit) {
+          const cooldownTurns = Math.max(0, Math.floor(meta.reverseCooldown ?? 1));
+          if (cooldownTurns > 0) {
+            this.reverseCooldownUntilTurnByInstance.set(reverseDie.instanceId, currentTurn + cooldownTurns);
+          } else {
+            this.reverseCooldownUntilTurnByInstance.delete(reverseDie.instanceId);
+            this.reverseUsesByInstance.delete(reverseDie.instanceId);
+          }
         }
       }
     }
@@ -4195,18 +4241,16 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private getReverseIndicatorText(die: DiceInstanceState, meta: ReturnType<typeof getRuntimeSkillMeta>): string {
-    if (meta.reverseLimit === undefined) return '↔ ∞';
-    const uses = this.reverseUsesByInstance.get(die.instanceId) ?? 0;
-    return `↔ ${Math.max(0, meta.reverseLimit - uses)}/${meta.reverseLimit}`;
+    return formatReverseIndicatorText(meta.reverseLimit, this.reverseUsesByInstance.get(die.instanceId) ?? 0);
   }
 
   private getReverseIndicatorColor(die: DiceInstanceState, meta: ReturnType<typeof getRuntimeSkillMeta>): string {
-    if (meta.reverseLimit === undefined) return '#9dffb0';
-    const cooldownUntilTurn = this.reverseCooldownUntilTurnByInstance.get(die.instanceId);
-    const uses = this.reverseUsesByInstance.get(die.instanceId) ?? 0;
-    return (uses >= meta.reverseLimit || (cooldownUntilTurn !== undefined && this.gameState.turn < cooldownUntilTurn))
-      ? '#ff6b6b'
-      : '#9dffb0';
+    return resolveReverseIndicatorColor(
+      meta.reverseLimit,
+      this.reverseUsesByInstance.get(die.instanceId) ?? 0,
+      this.reverseCooldownUntilTurnByInstance.get(die.instanceId),
+      this.gameState.turn
+    );
   }
 
   private renderReverseIndicator(container: Phaser.GameObjects.Container, x: number, y: number, die: DiceInstanceState, definition: DiceDefinition) {
@@ -4482,14 +4526,18 @@ export class ArenaScene extends Phaser.Scene {
     return this.rollSeededInt(1, this.getPipSidesForDie(die), rng);
   }
 
+  private getDungeonEnemySeedKey(): string {
+    return resolveDungeonEncounterSeed(this.dungeonEventKey, this.dungeonSessionSeed);
+  }
+
   private getDungeonEnemyPlacementRng(): (() => number) | undefined {
     if (this.activeChallenge !== 'dungeon' || !this.dungeonEventKey) return undefined;
-    return createDungeonSeededRng(`${this.dungeonEventKey}:dungeon-enemy-placement:${this.dungeonWave}:v1`);
+    return createDungeonSeededRng(`${this.getDungeonEnemySeedKey()}:dungeon-enemy-placement:${this.dungeonWave}:v1`);
   }
 
   private getDungeonEnemyPipRng(): (() => number) | undefined {
     if (this.activeChallenge !== 'dungeon' || !this.dungeonEventKey) return undefined;
-    return createDungeonSeededRng(`${this.dungeonEventKey}:dungeon-enemy-pips:${this.dungeonWave}:${Math.max(1, this.gameState.turn)}:v1`);
+    return createDungeonSeededRng(`${this.getDungeonEnemySeedKey()}:dungeon-enemy-pips:${this.dungeonWave}:${Math.max(1, this.gameState.turn)}:v1`);
   }
 
   private rollSeededInt(min: number, max: number, rng?: () => number): number {
@@ -4702,7 +4750,7 @@ export class ArenaScene extends Phaser.Scene {
     meta: ReturnType<typeof getRuntimeSkillMeta>;
   } | null {
     if (attacker.ownerId !== 'player' || !this.isDungeonScopeMarked(attacker)) return null;
-    const definition = this.getDefinitionForInstance(attacker);
+    const definition = this.getConditionedDefinitionForInstance(attacker);
     if (!definition) return null;
     const meta = getRuntimeSkillMeta(definition);
     const scopeChance = meta.scopeChance ?? 1;
@@ -4781,7 +4829,7 @@ export class ArenaScene extends Phaser.Scene {
       .filter((die) => die.ownerId === 'player' && die.zone === 'board' && !die.isDestroyed)
       .forEach((die) => {
         const gain = this.getDungeonCardEffectsForDie(die)?.manaCharge ?? 0;
-        if (gain > 0) this.addManaToAllActiveSlots(die, Math.floor(gain));
+        if (gain > 0) this.addManaSplitAcrossActiveSlots(die, Math.floor(gain));
       });
   }
 
@@ -4808,9 +4856,11 @@ export class ArenaScene extends Phaser.Scene {
   private recordDungeonCardKill(defeated: DiceInstanceState) {
     if (!this.areDungeonCardsEnabled() || defeated.ownerId !== 'enemy') return;
     const before = this.dungeonCardState.pendingDraws;
-    this.dungeonCardState = registerDungeonCardKills(this.dungeonCardState, 1);
+    const bossDefeat = this.isBossDie(defeated);
+    this.dungeonCardState = registerDungeonCardDefeat(this.dungeonCardState, bossDefeat);
     if (this.dungeonCardState.pendingDraws > before) {
-      this.writeCombatLog(`Dungeon Card ready! ${this.dungeonCardState.pendingDraws} draw${this.dungeonCardState.pendingDraws === 1 ? '' : 's'} waiting.`);
+      const source = bossDefeat ? 'Boss defeated — bonus' : 'Dungeon Card ready!';
+      this.writeCombatLog(`${source} ${this.dungeonCardState.pendingDraws} draw${this.dungeonCardState.pendingDraws === 1 ? '' : 's'} waiting.`);
     }
     this.renderDiceCardInfoPanel();
   }
@@ -5095,7 +5145,7 @@ export class ArenaScene extends Phaser.Scene {
     this.healingRetryReadyByInstance.clear();
     this.avoidChanceIgnoredTargetByInstance.clear();
     this.invisiRollForEnemies();
-    if (this.randomModeActive && this.activeRandomModifier === 'Combanity') {
+    if (this.randomModeActive && isCombanityGamemode(this.activeRandomModifier)) {
       const player = this.getRollComboBonus('player');
       const enemy = this.activeChallenge === 'dungeon'
         ? { multiplier: 0, label: 'Classic' }
@@ -5177,9 +5227,7 @@ export class ArenaScene extends Phaser.Scene {
     }
     if (!result.applyGrowth) return;
     const die = this.gameState.dice.find((candidate) => candidate.instanceId === instanceId);
-    const baseDelta = result.growthDelta ?? 1;
-    const growthOverride = die && baseDelta > 0 ? (this.getDungeonCardEffectsForDie(die)?.growthDeltaOverride ?? 0) : 0;
-    const delta = growthOverride > 0 ? growthOverride : baseDelta;
+    const delta = result.growthDelta ?? 1;
     const current = this.growthDeltaByInstance.get(instanceId) ?? 0;
     const next = current + delta;
     this.growthDeltaByInstance.set(instanceId, next);
@@ -5345,7 +5393,7 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private getPassiveAttackCount(die: DiceInstanceState): number {
-    const definition = this.getDefinitionForInstance(die);
+    const definition = this.getConditionedDefinitionForInstance(die);
     if (!definition) return 0;
     const classLevel = this.instanceClassLevels.get(die.instanceId) ?? 1;
     return Math.max(0, Math.floor(getValidSkillDefinitions(definition)
@@ -5356,7 +5404,7 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private getPassiveProjectileCount(die: DiceInstanceState): number {
-    const definition = this.getDefinitionForInstance(die);
+    const definition = this.getConditionedDefinitionForInstance(die);
     if (!definition) return 0;
     const classLevel = this.instanceClassLevels.get(die.instanceId) ?? 1;
     return Math.max(0, Math.floor(getValidSkillDefinitions(definition)
@@ -5367,7 +5415,7 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private getRapidFireIncrease(die: DiceInstanceState): number {
-    const definition = this.getDefinitionForInstance(die);
+    const definition = this.getConditionedDefinitionForInstance(die);
     if (!definition) return 0;
     return Math.max(0, Math.floor(getRuntimeSkillMeta(definition).rapidFireIncrease ?? 0));
   }
@@ -5391,27 +5439,34 @@ export class ArenaScene extends Phaser.Scene {
   private getActiveManaSlots(die: DiceInstanceState): Array<{ key: string; title: string; manaNeeded: number; skillIndex?: number }> {
     const def = this.getDefinitionForInstance(die);
     if (!def) return [];
-    const meta = getRuntimeSkillMeta(def);
     const classLevel = this.instanceClassLevels.get(die.instanceId) ?? 1;
-    return getValidSkillDefinitions(def)
-      .flatMap((skill, index) => (skill.manaNeeded ?? 0) <= 0
+    const skills = getValidSkillDefinitions(def);
+    const adjacency = skills.some((skill) =>
+      skill.modifiers?.checkForAdjacentAllies === true || skill.modifiers?.checkForAdjacentFoes === true
+    ) ? this.getSkillAdjacencyContext(die) : { hasAdjacentAlly: false, hasAdjacentFoe: false };
+    return skills
+      .flatMap((skill, index) => (skill.type !== 'Active' || (skill.manaNeeded ?? 0) <= 0
         ? []
-        : [{ skill, index }])
+        : [{ skill, index }]))
        .filter(({ skill }) => {
          const lockClass = getSkillLockClass(skill);
-         return lockClass === undefined || classLevel >= lockClass;
+         return (lockClass === undefined || classLevel >= lockClass)
+           && !isSkillBlockedByAdjacency(skill.modifiers, adjacency);
        })
-      .map(({ skill, index }) => ({ key: `${skill.title}:${index}`, title: skill.title, manaNeeded: Math.max(1, skill.manaNeeded ?? 1), skillIndex: index }));
+       .map(({ skill, index }) => ({ key: `${skill.title}:${index}`, title: skill.title, manaNeeded: Math.max(1, skill.manaNeeded ?? 1), skillIndex: index }));
   }
 
 
   private getActiveSkillMetaForSlot(die: DiceInstanceState, slot?: { skillIndex?: number }): ReturnType<typeof getRuntimeSkillMeta> | undefined {
     const definition = this.getDefinitionForInstance(die);
     if (!definition) return undefined;
-    return getRuntimeSkillMetaForTrigger(definition, 'Active', slot?.skillIndex);
+    if (this.isSkillSlotBlockedByAdjacency(die, definition, 'Active', slot?.skillIndex)) return undefined;
+    return getRuntimeSkillMetaForTrigger(this.getConditionedDefinitionForInstance(die, definition), 'Active', slot?.skillIndex);
   }
 
   private canActiveSlotFire(die: DiceInstanceState, slot: { key: string; manaNeeded: number; skillIndex?: number }, fallbackMeta?: ReturnType<typeof getRuntimeSkillMeta>): boolean {
+    const definition = this.getDefinitionForInstance(die);
+    if (!definition || this.isSkillSlotBlockedByAdjacency(die, definition, 'Active', slot.skillIndex)) return false;
     const slotMeta = this.getActiveSkillMetaForSlot(die, slot) ?? fallbackMeta;
     if (!slotMeta || (slotMeta.unlockAtClass !== undefined && (this.instanceClassLevels.get(die.instanceId) ?? 1) < slotMeta.unlockAtClass)) return false;
     return this.getActiveMana(die.instanceId, slot.key) >= slot.manaNeeded && this.isActiveManaEligibleThisTurn(die.instanceId, slot.key);
@@ -5474,6 +5529,43 @@ export class ArenaScene extends Phaser.Scene {
     if (slots.length === 0) return;
     slots.forEach((slot) => this.addMana(die.instanceId, slot.manaNeeded, this.getActiveMana(die.instanceId, slot.key), gain, slot.key));
     if (die.ownerId === 'player' && gain > 0) this.trackPlayerManaCharged(gain);
+  }
+
+  private addManaSplitAcrossActiveSlots(
+    die: DiceInstanceState,
+    gain = 1
+  ): { total: number; details: Array<{ title: string; amount: number }> } {
+    if (this.manaPausedTurnsByInstance.has(die.instanceId)) return { total: 0, details: [] };
+    const slots = this.getActiveManaSlots(die);
+    if (slots.length === 0) return { total: 0, details: [] };
+    const changes = splitActiveManaGain(slots, (key) => this.getActiveMana(die.instanceId, key), gain);
+    let total = 0;
+    const details: Array<{ title: string; amount: number }> = [];
+    for (const change of changes) {
+      const slot = slots.find((candidate) => candidate.key === change.key);
+      if (!slot) continue;
+      this.addMana(die.instanceId, slot.manaNeeded, this.getActiveMana(die.instanceId, slot.key), change.amount, slot.key);
+      total += change.amount;
+      details.push({ title: slot.title, amount: change.amount });
+    }
+    if (die.ownerId === 'player' && total > 0) this.trackPlayerManaCharged(total);
+    return { total, details };
+  }
+
+
+  private takeManaSplitFromActiveSlots(die: DiceInstanceState, amount: number): number {
+    const slots = this.getActiveManaSlots(die);
+    if (slots.length === 0) return 0;
+    const changes = splitActiveManaDrain(slots, (key) => this.getActiveMana(die.instanceId, key), amount);
+    let total = 0;
+    for (const change of changes) {
+      const slot = slots.find((candidate) => candidate.key === change.key);
+      if (!slot) continue;
+      const current = this.getActiveMana(die.instanceId, slot.key);
+      this.setActiveMana(die.instanceId, slot.key, current - change.amount, slot.manaNeeded);
+      total += change.amount;
+    }
+    return total;
   }
 
   private trackPlayerManaCharged(gain: number) {
@@ -5542,7 +5634,7 @@ export class ArenaScene extends Phaser.Scene {
       );
       if (!attacker) continue;
       this.hitDuringAttackAction.clear();
-      const definition = this.getDefinitionForInstance(attacker);
+      const definition = this.getConditionedDefinitionForInstance(attacker);
       if (!getValidSkillDefinitions(definition).some((skill) => skill.type === 'CombatStart')) continue;
       const classLevel = this.instanceClassLevels.get(attacker.instanceId) ?? 1;
       const targetOwner = attacker.ownerId === 'player' ? 'enemy' : 'player';
@@ -5552,16 +5644,17 @@ export class ArenaScene extends Phaser.Scene {
         { transformFlags: [], targetingMode: definition.targetingMode }
       );
       const target = this.findSkillTargetForArena(attacker, startMeta.targetingMode ?? 'Nearest', false);
-      const targetBoardSide = target ? this.getBoardSideForDie(target) : undefined;
-      const targets = this.gameState.dice.filter((die) => die.ownerId === targetOwner && die.zone === 'board' && !die.isDestroyed && die.gridPosition
-        && (!targetBoardSide || this.getBoardSideForDie(die) === targetBoardSide));
+      const targets = this.gameState.dice.filter((die) => die.ownerId === targetOwner && die.zone === 'board' && !die.isDestroyed && die.gridPosition);
       const pips = attacker.ownerId === 'player' ? (this.dicePips.get(attacker.instanceId) ?? 1) : (this.enemyDicePips.get(attacker.instanceId) ?? 1);
       const startSkill = getValidSkillDefinitions(definition).find((skill) => skill.type === 'CombatStart');
       const result = await this.combatOrchestrator.run(
         this.getCombatFlowContext('CombatStart', attacker, target, 'CombatStart', startSkill?.title),
-        () => executeCombatStartSkillEffects(attacker, definition, classLevel, target, targets, pips, (die) => this.getFootprintForDie(die)),
+        () => executeCombatStartSkillEffects(attacker, definition, classLevel, target, targets, pips, (die) => this.getFootprintForDie(die), (die) => this.getBoardSideForDie(die)),
         { combatStartAuras: [] }
       );
+      const chainTargets = result.chainTarget
+        ? this.getChainJumpTargetsForArena(attacker, result.chainTarget, startMeta).filter((die) => !die.isDestroyed)
+        : [];
       const startSkillFired = Boolean(
         startSkill
         && (result.applyGrowth
@@ -5573,7 +5666,7 @@ export class ArenaScene extends Phaser.Scene {
           || result.statusApplications?.length
           || result.splashTargets?.length
           || result.heatwaveDamageAmount !== undefined
-          || result.chainTarget
+          || chainTargets.length > 0
           || result.missingHealRate !== undefined)
       );
       const hasAreaDamage = Boolean(result.splashTargets?.length || result.heatwaveDamageAmount !== undefined);
@@ -5610,9 +5703,9 @@ export class ArenaScene extends Phaser.Scene {
         this.gameState = this.grantFoeAttacks(attacker, result.grantAttacksToFoe, this.gameState);
         this.addCombatActionDetail(`${startSkill?.title ?? 'Combat-start skill'} grants +${result.grantAttacksToFoe} attack${result.grantAttacksToFoe === 1 ? '' : 's'} to the opposing side`);
       }
-      if (result.splashTargets?.length && target) {
-        const splashTargets = this.getFootprintTargetsWithin(target, targets, 1);
-        if (splashTargets.length > 0) this.playSplashSfxForDie(attacker, startMeta);
+      const splashTargets = result.splashTargets?.filter((die) => this.isLiveDie(die)) ?? [];
+      if (splashTargets.length > 0 && target) {
+        this.playSplashSfxForDie(attacker, startMeta);
         for (const victim of splashTargets) {
           const damage = Math.max(1, Math.floor((result.splashDamageAmount ?? definition.attack)
             * this.getCombanityDamageMultiplier(attacker, victim)
@@ -5620,29 +5713,40 @@ export class ArenaScene extends Phaser.Scene {
           const hit = this.applyDamageWithRevive(victim.instanceId, damage, { source: attacker });
           this.gameState = hit.state;
           this.showDamageText(victim, hit.dealt, '#ff9f58');
-          this.animateSkillEffect('fire', attacker, victim);
+          this.animateAreaSkillEffect('splash', attacker, victim);
           await this.applyDamageDefeatHooks(attacker, victim, hit.defeated || hit.killed);
           this.addCombatActionDetail(`Combat-start splash hit ${this.getCombatDieName(victim)} for ${this.formatDamageFeedback(hit)}`);
         }
       }
       if (result.heatwaveDamageAmount !== undefined && target?.gridPosition) {
-        if (!result.splashTargets?.length) this.playSplashSfxForDie(attacker, startMeta);
-        const heatwaveTargets = this.getFootprintTargetsWithin(target, targets, 1);
-        const heatwaveHits: Array<{ target: DiceInstanceState; dealt: number; critical?: boolean }> = [];
-        for (const victim of heatwaveTargets) {
-          const damage = Math.max(1, Math.floor(result.heatwaveDamageAmount * this.getDiceCardSkillDamageMultiplier(attacker)));
-          const hit = this.applyDamageWithRevive(victim.instanceId, damage, { source: attacker });
-          this.gameState = hit.state;
-          this.showDamageText(victim, hit.dealt, '#ff7a35');
-          this.animateSkillEffect('heatwave', attacker, victim);
-          await this.applyDamageDefeatHooks(attacker, victim, hit.defeated || hit.killed);
-          heatwaveHits.push({ target: victim, dealt: hit.dealt, critical: hit.critical });
+        const heatwaveRadius = Math.max(1, Math.floor(startMeta.heatwaveRadius ?? 1));
+        const heatwaveTargets = selectHeatwaveTargets(
+          attacker,
+          this.gameState.dice,
+          heatwaveRadius,
+          (die) => this.getFootprintForDie(die),
+          (die) => this.getBoardSideForDie(die)
+        );
+        if (heatwaveTargets.length > 0) {
+          if (splashTargets.length === 0) this.playSplashSfxForDie(attacker, startMeta);
+          this.animateAreaSkillEffect('heatwave', attacker, attacker);
+          const heatwaveHits: Array<{ target: DiceInstanceState; dealt: number; critical?: boolean }> = [];
+          for (const victim of heatwaveTargets) {
+            const damage = Math.max(1, Math.floor(result.heatwaveDamageAmount * this.getDiceCardSkillDamageMultiplier(attacker)));
+            const hit = this.applyDamageWithRevive(victim.instanceId, damage, { source: attacker });
+            this.gameState = hit.state;
+            this.showDamageText(victim, hit.dealt, '#ff7a35');
+            await this.applyDamageDefeatHooks(attacker, victim, hit.defeated || hit.killed);
+            heatwaveHits.push({ target: victim, dealt: hit.dealt, critical: hit.critical });
+          }
+          this.writeHeatwaveFeedback(attacker, heatwaveHits);
         }
-        this.writeHeatwaveFeedback(attacker, heatwaveHits);
       }
-      if (result.chainTarget) {
-        for (const chainVictim of this.getChainJumpTargetsForArena(attacker, result.chainTarget, startMeta)) {
-          if (chainVictim.isDestroyed) continue;
+      const liveChainTargets = chainTargets.filter((die) => this.isLiveDie(die));
+      if (result.chainTarget && liveChainTargets.length > 0) {
+        let chainSource = target ?? result.chainTarget;
+        for (const chainVictim of liveChainTargets) {
+          this.animateChainLink(chainSource, chainVictim);
           const damage = Math.max(1, Math.floor((result.chainDamageAmount ?? definition.attack)
             * this.getCombanityDamageMultiplier(attacker, chainVictim)
             * this.getDiceCardSkillDamageMultiplier(attacker)));
@@ -5650,6 +5754,7 @@ export class ArenaScene extends Phaser.Scene {
           this.gameState = hit.state;
           this.showDamageText(chainVictim, hit.dealt, '#fff176');
           await this.applyDamageDefeatHooks(attacker, chainVictim, hit.defeated || hit.killed);
+          chainSource = chainVictim;
         }
       }
     }
@@ -5659,8 +5764,8 @@ export class ArenaScene extends Phaser.Scene {
     const playerBoardDice = getBoardDice(this.gameState, 'player');
     const enemyBoardDice = getBoardDice(this.gameState, 'enemy');
     const classLevelForDie = (die: DiceInstanceState) => this.instanceClassLevels.get(die.instanceId) ?? 1;
-    const playerCombatStartAuras = collectCombatStartAuras(playerBoardDice, (die) => this.getDefinitionForInstance(die), classLevelForDie);
-    const enemyCombatStartAuras = collectCombatStartAuras(enemyBoardDice, (die) => this.getDefinitionForInstance(die), classLevelForDie);
+    const playerCombatStartAuras = collectCombatStartAuras(playerBoardDice, (die) => this.getConditionedDefinitionForInstance(die), classLevelForDie);
+    const enemyCombatStartAuras = collectCombatStartAuras(enemyBoardDice, (die) => this.getConditionedDefinitionForInstance(die), classLevelForDie);
     const combatStartBonusFor = (die: DiceInstanceState) => computeCombatStartBonus(die, playerCombatStartAuras, enemyCombatStartAuras, (candidate) => this.getFootprintForDie(candidate));
     const combatStartFoeBonusFor = (die: DiceInstanceState) => computeCombatStartFoeBonus(die, playerCombatStartAuras, enemyCombatStartAuras);
     const rolledPipsFor = (die: DiceInstanceState) => die.ownerId === 'player'
@@ -5668,16 +5773,11 @@ export class ArenaScene extends Phaser.Scene {
       : (this.enemyDicePips.get(die.instanceId) ?? this.getPipCount(die.typeId));
     const collectPipAttackAuras = (dice: DiceInstanceState[]) => dice
       .map((die) => {
-        const definition = this.getDefinitionForInstance(die);
+        const definition = this.getConditionedDefinitionForInstance(die);
         if (!definition) return null;
         const meta = getRuntimeSkillMeta(definition);
-        const cardEffects = this.getDungeonCardEffectsForDie(die);
-        const allyDelta = (cardEffects?.temporalAccelerationCount ?? 0) > 0
-          ? cardEffects!.temporalAccelerationCount
-          : meta.pipMatchAllyAttackDelta ?? 0;
-        const foeDelta = (cardEffects?.temporalDilationCount ?? 0) > 0
-          ? -cardEffects!.temporalDilationCount
-          : meta.pipMatchFoeAttackDelta ?? 0;
+        const allyDelta = meta.pipMatchAllyAttackDelta ?? 0;
+        const foeDelta = meta.pipMatchFoeAttackDelta ?? 0;
         if (allyDelta === 0 && foeDelta === 0) return null;
         return { sourceId: die.instanceId, pips: rolledPipsFor(die), allyDelta, foeDelta };
       })
@@ -5687,7 +5787,7 @@ export class ArenaScene extends Phaser.Scene {
     const sumMatchingDelta = (auras: Array<{ sourceId: string; pips: number; allyDelta: number; foeDelta: number }>, die: DiceInstanceState, side: 'ally' | 'foe') =>
       auras.reduce((total, aura) => total + (aura.sourceId !== die.instanceId && aura.pips === rolledPipsFor(die) ? (side === 'ally' ? aura.allyDelta : aura.foeDelta) : 0), 0);
     const getMightyRoarMeta = (die: DiceInstanceState) => {
-      const definition = this.getDefinitionForInstance(die);
+      const definition = this.getConditionedDefinitionForInstance(die);
       if (!definition) return undefined;
       return getValidSkillDefinitions(definition)
         .filter((skill) => skill.type === 'Passive')
@@ -5774,7 +5874,7 @@ export class ArenaScene extends Phaser.Scene {
           });
         }
       });
-    if (this.randomModeActive && this.activeRandomModifier === 'Combanity') {
+    if (this.randomModeActive && isCombanityGamemode(this.activeRandomModifier)) {
       nextState = this.applyCombanityBonuses(nextState);
     }
     nextState.dice.forEach((die) => {
@@ -5788,7 +5888,7 @@ export class ArenaScene extends Phaser.Scene {
       this.writeAttackCountFeedback(die, -lostAttackCounts);
     });
     [...playerBoardDice, ...enemyBoardDice].forEach((die) => {
-      const definition = this.getDefinitionForInstance(die);
+      const definition = this.getConditionedDefinitionForInstance(die);
       if (!definition) return;
       const meta = getRuntimeSkillMeta(definition);
       const combatStartMeta = getRuntimeSkillMetaForTrigger(definition, 'CombatStart');
@@ -5807,41 +5907,68 @@ export class ArenaScene extends Phaser.Scene {
     return nextState;
   }
 
-  private getRollComboBonusFromValues(rawValues: number[]): { multiplier: number; reduction: number; label: string } {
-    const values = [...rawValues].sort((a, b) => a - b);
-    const counts = new Map<number, number>();
-    values.forEach((v) => counts.set(v, (counts.get(v) ?? 0) + 1));
-    const groups = [...counts.values()].sort((a, b) => b - a);
-    const unique = [...new Set(values)];
-    const key = unique.join(',');
-    const isSmallStraight = key.includes('1,2,3,4') || key.includes('2,3,4,5') || key.includes('3,4,5,6');
-    const isLargeStraight = key === '1,2,3,4,5' || key === '2,3,4,5,6';
-    if (groups[0] === 5) return { multiplier: 6, reduction: 1, label: 'Five-of-a-kind' };
-    if (groups[0] === 4) return { multiplier: 4, reduction: 0.5, label: 'Four-of-a-kind' };
-    if (groups[0] === 3 && groups[1] === 2) return { multiplier: 3, reduction: 0.35, label: 'Full House' };
-    if (isLargeStraight) return { multiplier: 2, reduction: 0.25, label: 'Large Straight' };
-    if (isSmallStraight) return { multiplier: 1.5, reduction: 0.2, label: 'Small Straight' };
-    if (groups[0] === 3) return { multiplier: 2, reduction: 0, label: 'Three-of-a-kind' };
-    if (groups[0] === 2 && groups[1] === 2) return { multiplier: 1.5, reduction: 0, label: 'Two Pair' };
-    if (groups[0] === 2) return { multiplier: 1.2, reduction: 0, label: 'Pair' };
-    return { multiplier: 1, reduction: 0, label: 'Classic' };
+  private initializeCombanityReplacementTrackers(): void {
+    this.combanityReplacementTrackers.clear();
+    if (!this.randomModeActive || !isCombanityGamemode(this.activeRandomModifier)) return;
+    for (const ownerId of ['player', 'enemy'] as const) {
+      const ownerDice = this.gameState.dice.filter((die) => die.ownerId === ownerId);
+      const loadoutIds = ownerDice
+        .filter((die) => !this.isCombanitySummonedDie(die))
+        .map((die) => die.instanceId);
+      const defeatedLoadoutIds = ownerDice
+        .filter((die) => !this.isCombanitySummonedDie(die) && die.isDestroyed)
+        .map((die) => die.instanceId);
+      this.combanityReplacementTrackers.set(ownerId, new CombanityReplacementTracker(loadoutIds, defeatedLoadoutIds));
+    }
   }
 
-  private getRollComboBonus(ownerId: 'player' | 'enemy'): { multiplier: number; reduction: number; label: string } {
-    const enemyRollSources = this.gameState.dice.filter((die) => die.ownerId === 'enemy' && !die.isDestroyed && (die.zone === 'board' || die.zone === 'hand'));
-    const values = ownerId === 'player'
-      ? this.currentHandOrder.map((instanceId) => this.dicePips.get(instanceId) ?? 1)
-      : enemyRollSources.map((die) => this.enemyDicePips.get(die.instanceId) ?? 1);
-    return this.getRollComboBonusFromValues(values);
+  private syncCombanityReplacements(ownerId: 'player' | 'enemy', state: MatchBattleState = this.gameState): void {
+    const tracker = this.combanityReplacementTrackers.get(ownerId);
+    if (!tracker) return;
+    state.dice
+      .filter((die) => die.ownerId === ownerId && !this.isCombanitySummonedDie(die))
+      .forEach((die) => {
+        if (die.isDestroyed) tracker.recordLoadoutDefeat(die.instanceId);
+        else tracker.recordLoadoutRevive(die.instanceId);
+      });
+  }
+
+  private recordCombanitySummon(instanceId: string, ownerId: 'player' | 'enemy'): void {
+    this.syncCombanityReplacements(ownerId);
+    this.combanityReplacementTrackers.get(ownerId)?.recordSummon(instanceId);
+  }
+
+  private isCombanitySummonedDie(die: DiceInstanceState): boolean {
+    return this.summonedByInstance.has(die.instanceId) || isCombanitySummonDie(die);
+  }
+
+  private getCombanityDice(ownerId: 'player' | 'enemy', state: MatchBattleState = this.gameState): DiceInstanceState[] {
+    this.syncCombanityReplacements(ownerId, state);
+    const tracker = this.combanityReplacementTrackers.get(ownerId);
+    return selectCombanityDice(
+      state.dice,
+      ownerId,
+      (die) => this.isCombanitySummonedDie(die),
+      (die) => tracker?.isEligible(die.instanceId) ?? false
+    );
+  }
+
+  private isCombanityEligibleDie(die: DiceInstanceState, state: MatchBattleState = this.gameState): boolean {
+    if (!this.isCombanitySummonedDie(die)) return true;
+    return this.getCombanityDice(die.ownerId, state).some((candidate) => candidate.instanceId === die.instanceId);
+  }
+
+  private getRollComboBonus(ownerId: 'player' | 'enemy', state: MatchBattleState = this.gameState): { multiplier: number; reduction: number; label: string } {
+    const pips = ownerId === 'player' ? this.dicePips : this.enemyDicePips;
+    const values = this.getCombanityDice(ownerId, state).map((die) => pips.get(die.instanceId) ?? 1);
+    return getCombanityCombo(values);
   }
 
   private refreshMultiplayerCombanityBonuses(): void {
-    if (!this.isMultiplayerMatch || this.activeRandomModifier !== 'Combanity') return;
-    const player = this.getRollComboBonusFromValues(this.gameState.dice
-      .filter((die) => die.ownerId === 'player' && !die.isDestroyed && (die.zone === 'board' || die.zone === 'hand'))
+    if (!this.isMultiplayerMatch || !isCombanityGamemode(this.activeRandomModifier)) return;
+    const player = getCombanityCombo(this.getCombanityDice('player')
       .map((die) => this.dicePips.get(die.instanceId) ?? 1));
-    const enemy = this.getRollComboBonusFromValues(this.gameState.dice
-      .filter((die) => die.ownerId === 'enemy' && !die.isDestroyed && (die.zone === 'board' || die.zone === 'hand'))
+    const enemy = getCombanityCombo(this.getCombanityDice('enemy')
       .map((die) => this.enemyDicePips.get(die.instanceId) ?? 1));
     this.combanityBonusByOwner = {
       player: { ...player, reduction: clampDamageReduction(player.reduction) },
@@ -5851,10 +5978,10 @@ export class ArenaScene extends Phaser.Scene {
 
   private applyCombanityBonuses(state: MatchBattleState): MatchBattleState {
     const playerOnly = this.activeChallenge === 'dungeon';
-    const player = this.getRollComboBonus('player');
+    const player = this.getRollComboBonus('player', state);
     const enemy = playerOnly
       ? { multiplier: 1, reduction: 0, label: 'Classic' }
-      : this.getRollComboBonus('enemy');
+      : this.getRollComboBonus('enemy', state);
     this.combanityBonusByOwner = {
       player: { multiplier: player.multiplier, reduction: clampDamageReduction(player.reduction), label: player.label },
       enemy: { multiplier: enemy.multiplier, reduction: clampDamageReduction(enemy.reduction), label: enemy.label }
@@ -5862,10 +5989,19 @@ export class ArenaScene extends Phaser.Scene {
     this.writeCombatLog(playerOnly
       ? `Combanity: You rolled ${player.label} (${player.multiplier}x). The Dungeon Keeper does not inherit it.`
       : `Combanity: You rolled ${player.label} (${player.multiplier}x), Bot rolled ${enemy.label} (${enemy.multiplier}x).`);
+    const eligibleIds = new Set([
+      ...this.getCombanityDice('player', state).map((die) => die.instanceId),
+      ...this.getCombanityDice('enemy', state).map((die) => die.instanceId)
+    ]);
     return {
       ...state,
       dice: state.dice.map((die) => {
         if (die.zone !== 'board' || die.isDestroyed) return die;
+        if (!eligibleIds.has(die.instanceId)) {
+          this.combanityAttackMultiplierByInstance.delete(die.instanceId);
+          this.damageReductionByInstance.delete(die.instanceId);
+          return die;
+        }
         const bonus = die.ownerId === 'player' ? player : enemy;
         this.combanityAttackMultiplierByInstance.set(die.instanceId, { multiplier: bonus.multiplier, turns: 1 });
         this.recordAttackCountEffect(die.instanceId, bonus.multiplier - 1);
@@ -5890,8 +6026,9 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private getCombanityDamageMultiplier(attacker: DiceInstanceState, target: DiceInstanceState): number {
-    if (!this.randomModeActive || this.activeRandomModifier !== 'Combanity') return 1;
+    if (!this.randomModeActive || !isCombanityGamemode(this.activeRandomModifier)) return 1;
     void target;
+    if (!this.isCombanityEligibleDie(attacker)) return 1;
     return Math.max(0, this.combanityAttackMultiplierByInstance.get(attacker.instanceId)?.multiplier
       ?? this.combanityBonusByOwner[attacker.ownerId].multiplier);
   }
@@ -5920,18 +6057,17 @@ export class ArenaScene extends Phaser.Scene {
         && die.gridPosition
       );
       if (!source) continue;
-      const definition = this.getDefinitionForInstance(source);
+      const definition = this.getConditionedDefinitionForInstance(source);
       if (!definition || !getValidSkillDefinitions(definition).some((skill) => skill.type === 'CombatStart')) continue;
       const manaEffect = getCombatStartManaEffect(
         definition,
-        this.instanceClassLevels.get(source.instanceId) ?? 1,
-        this.getDungeonCardEffectsForDie(source)?.batteryAllyManaBonus ?? 0
+        this.instanceClassLevels.get(source.instanceId) ?? 1
       );
       if (!manaEffect) continue;
       const meta = getRuntimeSkillMetaForTrigger(definition, 'CombatStart');
       const addTo = (die: DiceInstanceState, amount: number) => {
         if (amount <= 0 || this.getManaCapForDie(die) <= 0) return;
-        this.addManaToAllActiveSlots(die, Math.floor(amount));
+        this.addManaSplitAcrossActiveSlots(die, Math.floor(amount));
         if (die.gridPosition) {
           const grid = this.getGridContainerForDie(die);
           const x = grid.x + die.gridPosition.col * (TILE_SIZE + TILE_GAP) + TILE_SIZE / 2;
@@ -5964,16 +6100,10 @@ export class ArenaScene extends Phaser.Scene {
         let stolen = 0;
         const stolenFrom: string[] = [];
         stealTargets.forEach((target) => {
-          let targetStolen = 0;
-          this.getActiveManaSlots(target).forEach((slot) => {
-            const current = this.getActiveMana(target.instanceId, slot.key);
-            const drained = Math.min(current, stealAmount);
-            if (drained <= 0) return;
-            this.setActiveMana(target.instanceId, slot.key, current - drained, slot.manaNeeded);
-            stolen += drained;
-            targetStolen += drained;
-          });
-          if (targetStolen > 0) stolenFrom.push(`${this.getCombatDieName(target)} (${targetStolen})`);
+          const targetStolen = this.takeManaSplitFromActiveSlots(target, stealAmount);
+          if (targetStolen <= 0) return;
+          stolen += targetStolen;
+          stolenFrom.push(`${this.getCombatDieName(target)} (${targetStolen})`);
         });
         addTo(source, stolen);
         if (stolen > 0) {
@@ -5998,7 +6128,7 @@ export class ArenaScene extends Phaser.Scene {
       if (this.getManaCapForDie(ally) <= 0) return;
       const gain = this.manaPotionGainByOwner[ally.ownerId];
       if (gain <= 0) return;
-      this.addManaToAllActiveSlots(ally, gain);
+      this.addManaSplitAcrossActiveSlots(ally, gain);
     });
   }
 
@@ -6007,20 +6137,30 @@ export class ArenaScene extends Phaser.Scene {
       await this.maybeRunDungeonCardDraft(render);
       return;
     }
-    if (!this.configRandomMode || this.activeRandomModifier !== 'DiceCard') return;
-    if (!canOfferDiceCards(this.gameState.turn, this.diceCardPicksUsed, this.activeChallenge === 'dungeon')) return;
+    if (!this.configRandomMode || !isDiceCardGamemode(this.activeRandomModifier)) return;
+    const draft = createDiceCardDraft({
+      turn: this.gameState.turn,
+      picksUsed: this.diceCardPicksUsed,
+      activeChallenge: this.activeChallenge,
+      dice: this.gameState.dice,
+      definitions: this.definitions,
+      activeKeys: this.activeDiceCardKeys,
+      drawRng: () => secureRandom()
+    });
+    if (!draft) return;
 
-    const rarity = getDiceCardRarityRoll(() => secureRandom());
-    const playerCards = rollDiceCards(3, rarity, 'player', this.gameState.dice, this.definitions, this.activeDiceCardKeys, () => secureRandom());
-    if (playerCards.length === 0) return;
-    const picked = await this.showDiceCardPicker(playerCards);
+    const picked = await this.showDiceCardPicker(draft.playerOffer);
     this.applyDiceCard(picked, 'player', render);
-
-    if (this.activeChallenge !== 'dungeon') {
-      const enemyCards = rollDiceCards(3, rarity, 'enemy', this.gameState.dice, this.definitions, this.activeDiceCardKeys, () => secureRandom());
-      if (enemyCards.length > 0) this.applyDiceCard(enemyCards[Phaser.Math.Between(0, enemyCards.length - 1)], 'enemy', render);
-    }
-
+    const enemyCard = createDiceCardEnemyPick({
+      rarity: draft.rarity,
+      activeChallenge: this.activeChallenge,
+      dice: this.gameState.dice,
+      definitions: this.definitions,
+      activeKeys: this.activeDiceCardKeys,
+      drawRng: () => secureRandom(),
+      randomInt: (min, max) => Phaser.Math.Between(min, max)
+    });
+    if (enemyCard) this.applyDiceCard(enemyCard, 'enemy', render);
     this.diceCardPicksUsed += 1;
   }
 
@@ -6260,7 +6400,7 @@ export class ArenaScene extends Phaser.Scene {
     const effect = this.applyDiceCardRuntimeEffects(card, owner);
     if (card.kind === 'Type Upgrade' && card.typeId) {
       const bonusRate = effect.typeUpgradeRate;
-      if (owner === 'player' && this.activeRandomModifier === 'DiceCard') {
+      if (owner === 'player' && isDiceCardGamemode(this.activeRandomModifier)) {
         const ownedKeys = this.activeDiceCardKeysByOwner.player;
         const hasAllRarities = (['Bronze', 'Silver', 'Gold'] as const).every((rarity) => ownedKeys.has(`${card.typeId} Upgrade:${rarity}`));
         if (hasAllRarities) AchievementStore.unlock(this, 'stacked_up');
@@ -6309,7 +6449,7 @@ export class ArenaScene extends Phaser.Scene {
   private applyTauntEffects() {
     const boardDice = this.gameState.dice.filter((die) => die.zone === 'board' && !die.isDestroyed && die.gridPosition);
     this.statusEffects.applyTauntEffects(boardDice, (shield) => {
-      const definition = this.getDefinitionForInstance(shield);
+      const definition = this.getConditionedDefinitionForInstance(shield);
       if (!definition) return [];
       const taunt = getCombatStartTauntEffect(definition, this.instanceClassLevels.get(shield.instanceId) ?? 1);
       if (!taunt) return [];
@@ -6685,7 +6825,7 @@ export class ArenaScene extends Phaser.Scene {
 
   private getBasicAttackDamageBonus(attacker: DiceInstanceState): number {
     const storedBonus = Math.max(0, this.basicAttackDamageBonusByInstance.get(attacker.instanceId) ?? 0);
-    const definition = this.getDefinitionForInstance(attacker);
+    const definition = this.getConditionedDefinitionForInstance(attacker);
     if (!definition) return storedBonus;
     const meta = getRuntimeSkillMeta(definition);
     const statusBonusRate = Math.max(0, meta.bonusDamagePerStatus ?? 0);
@@ -6732,18 +6872,11 @@ export class ArenaScene extends Phaser.Scene {
       if (dungeonCards.bodySides > 0) parts.push(`D${dungeonCards.bodySides} body`);
       if (dungeonCards.extraRevives > 0) parts.push(`+${dungeonCards.extraRevives} immediate revive${dungeonCards.extraRevives === 1 ? '' : 's'}`);
       if (dungeonCards.ignitionRate > 0) parts.push(`${pct(dungeonCards.ignitionRate)} max HP Ignition`);
-      if (dungeonCards.undeadHealthRate > 0) parts.push(`${pct(dungeonCards.undeadHealthRate)} Zombie spawn HP`);
       if (dungeonCards.soulBonusMultiplier > 1) parts.push(`Soul Fest +${pct(dungeonCards.soulBonusMultiplier - 1)} soul bonus`);
-      if (dungeonCards.reaperManaDiscount > 0) parts.push(`Reaper's Touch -${dungeonCards.reaperManaDiscount} mana (Instakill Form)`);
       if (dungeonCards.cardOrbitCount > 0) parts.push(`${countNoun(dungeonCards.cardOrbitCount, 'orbiting card')} (${pct(dungeonCards.cardOrbitDamageRate)} damage)`);
-      if (dungeonCards.growthDeltaOverride > 0) parts.push(`+${dungeonCards.growthDeltaOverride} growth`);
       if (dungeonCards.acidRainTurns > 0) parts.push(`${dungeonCards.acidRainTurns}-turn Acid Rain`);
       if (dungeonCards.transformDurationBonus > 0) parts.push(`+${countNoun(dungeonCards.transformDurationBonus, 'transform turn')}`);
       if (dungeonCards.rampageSplashRate > 0) parts.push(`${pct(dungeonCards.rampageSplashRate)} Rampage splash`);
-      if (dungeonCards.batteryAllyManaBonus > 0) parts.push(`+${dungeonCards.batteryAllyManaBonus} Battery ally mana`);
-      if (dungeonCards.galeDurationBonus > 0) parts.push(`+${dungeonCards.galeDurationBonus} Gale turn${dungeonCards.galeDurationBonus === 1 ? '' : 's'}`);
-      if (dungeonCards.temporalAccelerationCount > 0) parts.push(`Temporal Acceleration ${countNoun(dungeonCards.temporalAccelerationCount, 'attack')}`);
-      if (dungeonCards.temporalDilationCount > 0) parts.push(`Temporal Dilation -${countNoun(dungeonCards.temporalDilationCount, 'attack')}`);
       const overlayLabels = new Set<string>();
       dungeonCards.skillOverlays.forEach((overlay) => {
         const modifiers = overlay.modifiers;
@@ -6753,10 +6886,37 @@ export class ArenaScene extends Phaser.Scene {
           overlayLabels.add(`Radiant Rally +${Math.max(0, Math.floor(modifiers.grantAttacksToAlly))} random ally attack`);
         } else if (overlay.title === 'Chain Spark' && modifiers?.chainTargets === -1) {
           overlayLabels.add('Chain Spark uncapped');
+        } else if (overlay.title === 'Quick Charge' && typeof overlay.modifierDelta?.allyManaGain === 'number') {
+          overlayLabels.add(`+${Math.max(0, Math.floor(overlay.modifierDelta.allyManaGain))} Battery ally mana`);
         } else if (overlay.title === 'Gale Tempo' && typeof modifiers?.projectileCountIncrease === 'number') {
           overlayLabels.add(`Gale Tempo +${Math.max(1, Math.floor(modifiers.projectileCountIncrease))} projectiles`);
+        } else if (overlay.title === 'Gale Tempo' && typeof overlay.modifierDelta?.skillDuration === 'number') {
+          overlayLabels.add(`Gale Tempo +${Math.max(0, Math.floor(overlay.modifierDelta.skillDuration))} turns`);
         } else if (overlay.title === 'Chill Lock' && modifiers?.hitsAllFoes === true) {
           overlayLabels.add('Chill Lock hits all foes');
+        } else if (overlay.title === 'Backline Breach' && modifiers?.infiltrationFirstHitStatus === 'stun' && typeof modifiers.stunDuration === 'number') {
+          overlayLabels.add(`Infiltrator stun ${countNoun(Math.max(1, Math.floor(modifiers.stunDuration)), 'turn')}`);
+        } else if (overlay.title === 'Loose Defence' && typeof modifiers?.maxStacks === 'number') {
+          overlayLabels.add(`Fracture up to ${Math.max(1, Math.floor(modifiers.maxStacks))} stacks`);
+        } else if (overlay.title === 'Temporal Acceleration' && typeof modifiers?.pipMatchAllyAttackDelta === 'number') {
+          overlayLabels.add(`Temporal Acceleration +${Math.max(0, Math.floor(modifiers.pipMatchAllyAttackDelta))} attack`);
+        } else if (overlay.title === 'Temporal Dilation' && typeof modifiers?.pipMatchFoeAttackDelta === 'number') {
+          overlayLabels.add(`Temporal Dilation ${Math.min(0, Math.floor(modifiers.pipMatchFoeAttackDelta))} attack`);
+        } else if ((overlay.title === 'Exponential Growth' || overlay.title === 'Corrupted Growth') && typeof modifiers?.growthDelta === 'number') {
+          overlayLabels.add(`+${Math.max(1, Math.floor(modifiers.growthDelta))} growth`);
+        } else if (overlay.title === 'Zombie Pandemic' && typeof modifiers?.plaguedDieHealth === 'number') {
+          overlayLabels.add(`${pct(modifiers.plaguedDieHealth)} Zombie spawn HP`);
+        } else if (overlay.title === "Reaper's Touch" && typeof overlay.manaNeededCap === 'number') {
+          overlayLabels.add(`Reaper's Touch -${Math.max(0, 12 - overlay.manaNeededCap)} mana (Instakill Form)`);
+        } else if (overlay.title === 'Awakening Melody' && (modifiers?.reverseLimit ?? 0) < 0) {
+          overlayLabels.add('Unlimited pre-combat swaps');
+        } else if (overlay.title === 'Lonely Dominion' && modifiers?.checkForAdjacentAllies === false) {
+          overlayLabels.add('Solitude ignores adjacent allies');
+        } else if (overlay.title === "Scorchin' Hot" && typeof modifiers?.ignitionRate === 'number') {
+          const turns = typeof modifiers.ignitionDuration === 'number' ? Math.max(1, Math.floor(modifiers.ignitionDuration)) : undefined;
+          overlayLabels.add(`Solar attacks apply ${pct(modifiers.ignitionRate)} Ignition${turns ? ` for ${countNoun(turns, 'turn')}` : ''}`);
+        } else if (overlay.title === 'Heatwave' && typeof modifiers?.heatwaveRadius === 'number') {
+          overlayLabels.add(`Heatwave ${modifiers.heatwaveRadius * 2 + 1}x${modifiers.heatwaveRadius * 2 + 1}`);
         }
       });
       overlayLabels.forEach((label) => parts.push(label));
@@ -6784,7 +6944,7 @@ export class ArenaScene extends Phaser.Scene {
     if (this.fountainHealRateByOwner[owner] > 0) buffs.push(`Fountain of Love ${pct(this.fountainHealRateByOwner[owner])} max HP heal`);
     if (this.manaPotionGainByOwner[owner] > 0) buffs.push(`Mana Potion +${this.manaPotionGainByOwner[owner]} mana`);
     if (this.giantHunterRateByOwner[owner] > 0) buffs.push(`Giant Hunter ${pct(this.giantHunterRateByOwner[owner])} max HP`);
-    if (this.randomModeActive && this.activeRandomModifier === 'Combanity' && !(this.activeChallenge === 'dungeon' && owner === 'enemy')) {
+    if (this.randomModeActive && isCombanityGamemode(this.activeRandomModifier) && !(this.activeChallenge === 'dungeon' && owner === 'enemy')) {
       const combo = this.combanityBonusByOwner[owner];
       const drNote = combo.reduction > 0 ? ` / ${pct(combo.reduction)} DR` : '';
       buffs.push(`Combanity: ${combo.label} (${combo.multiplier}x dmg${drNote})`);
@@ -6803,7 +6963,7 @@ export class ArenaScene extends Phaser.Scene {
       die.zone === 'board' && !die.isDestroyed && Boolean(die.gridPosition) && Boolean(this.getDefinitionForInstance(die))
     );
     infiltrators.forEach((infiltrator) => {
-      const definition = this.getDefinitionForInstance(infiltrator);
+      const definition = this.getConditionedDefinitionForInstance(infiltrator);
       if (!definition) return;
       const targetBoardSide = infiltrator.ownerId === 'player' ? 'enemy' : 'player';
       const foes = this.gameState.dice.filter((die) =>
@@ -6841,6 +7001,7 @@ export class ArenaScene extends Phaser.Scene {
           : die)
       };
       this.infiltratedBoardSideByInstance.set(infiltrator.instanceId, placement.targetBoardSide);
+      this.infiltrationFirstHitAppliedByInstance.delete(infiltrator.instanceId);
       this.writeCombatLog(`${infiltrator.ownerId === 'player' ? 'Your' : 'Enemy'} ${this.getCombatDieName(infiltrator)} infiltrates the enemy board!`);
     });
   }
@@ -7057,7 +7218,6 @@ export class ArenaScene extends Phaser.Scene {
         ? meta.chainRange
         : (typeof definition.range === 'number' && Number.isFinite(definition.range) ? definition.range : 1)
     ));
-    const boardSide = this.getBoardSideForDie(primaryTarget);
     const mode = meta.activeSkillTargeting ?? meta.skillTargeting ?? meta.targetingMode ?? definition.targetingMode ?? 'Nearest';
     const inRange = this.gameState.dice
       .filter((die): die is DiceInstanceState & { gridPosition: { row: number; col: number } } =>
@@ -7065,14 +7225,19 @@ export class ArenaScene extends Phaser.Scene {
         && !excludeInstanceIds?.has(die.instanceId)
         && !this.hitDuringAttackAction.has(die.instanceId)
         && die.ownerId === primaryTarget.ownerId
+        && die.ownerId !== attacker.ownerId
         && die.zone === 'board'
         && !die.isDestroyed
         && Boolean(die.gridPosition)
-        && this.getBoardSideForDie(die) === boardSide
       )
       .map((die) => ({
         die,
-        ...this.getClosestFootprintOffsets(primaryTarget, die)
+        ...getClosestConnectedBoardOffset(
+          primaryTarget,
+          die,
+          (candidate) => this.getBoardSideForDie(candidate),
+          (candidate) => this.getFootprintForDie(candidate)
+        )
       }))
       .filter(({ distance }) => distance <= chainRange);
 
@@ -7365,15 +7530,18 @@ export class ArenaScene extends Phaser.Scene {
           };
           continue;
         }
+        const attackerDefinition = this.getConditionedDefinitionForInstance(assassin);
+        if (!attackerDefinition) continue;
         const defs = this.getDefinitionsForCombat(assassin, target);
         const rawResult = executeAttack(this.gameState, assassin.instanceId, target.instanceId, defs, {
-          attacker: this.getDefinitionForInstance(assassin),
+          attacker: attackerDefinition,
           target: this.getDefinitionForInstance(target)
         });
         const multiplier = this.getCombanityDamageMultiplier(assassin, target);
-        const solitudeBonus = this.getSolitudeBasicAttackBonus(assassin, target);
+        const maxHpBonus = this.getMaxHpBasicAttackBonus(assassin, target);
         const offenseMult = this.getOffenseMultiplier(assassin);
-        const attackerMeta = getRuntimeSkillMeta(this.getDefinitionForInstance(assassin)!);
+        const attackerMeta = getRuntimeSkillMeta(attackerDefinition);
+        const strikeFirstMeta = getRuntimeSkillMetaForTrigger(attackerDefinition, 'CombatStart');
         const ironRate = attackerMeta?.targetCurrentHpBonusRate ?? 0;
         const ironBaseBonus = Math.max(0, Math.floor(target.currentHealth * ironRate));
         const ironBonus = this.isBossDie(target) ? Math.floor(ironBaseBonus * 0.25) : ironBaseBonus;
@@ -7385,7 +7553,7 @@ export class ArenaScene extends Phaser.Scene {
           remaining: this.assassinBoostAttacksByInstance.get(assassin.instanceId) ?? 0,
           damageMultiplier: attackerMeta.numAttacksDamageMult
         });
-        const proportionalDamage = ironBonus + solitudeBonus + giantHunter;
+        const proportionalDamage = ironBonus + maxHpBonus + giantHunter;
         const adjustedDamage = Math.max(1, Math.floor((scaledNonProportional + basicDamageBonus) * offenseMult * this.getDungeonCardAttackMultiplier(assassin) * executionBoost.multiplier) + proportionalDamage);
         const projectileCount = this.spendBasicAttack(assassin);
         let totalDealt = 0;
@@ -7402,6 +7570,7 @@ export class ArenaScene extends Phaser.Scene {
           this.showDamageText(projectileTarget, hit.dealt, hit.critical ? '#ff3333' : this.statusEffects.hasFracture(projectileTarget.instanceId) ? '#ff4fd8' : '#ffdf7a');
           await this.applyPassiveSkillEffects(assassin, projectileTarget);
           await this.applyDamageDefeatHooks(assassin, projectileTarget, hit.defeated || hit.killed);
+          this.applyInfiltrationFirstHitStatus(assassin, projectileTarget, strikeFirstMeta);
           if (hit.defeated || hit.killed) break;
         }
         if (executionBoost.consume) {
@@ -7430,8 +7599,9 @@ export class ArenaScene extends Phaser.Scene {
         this.hitDuringAttackAction.clear();
         const ownerName = attacker.ownerId === 'player' ? 'Your' : 'Enemy';
 
-        const attackerDef = this.getDefinitionForInstance(attacker);
+        const attackerDef = this.getConditionedDefinitionForInstance(attacker);
         const attackerMeta = attackerDef ? getRuntimeSkillMeta(attackerDef) : undefined;
+        const infiltrationFirstHitMeta = getRuntimeSkillMetaForTrigger(attackerDef, 'CombatStart');
         const teleportTrigger = attackerDef
           ? getValidSkillDefinitions(attackerDef)
             .map((skill, index) => ({ skill, index, fireIndex: skill.modifiers?.teleportSkillFireIndex }))
@@ -7468,6 +7638,10 @@ export class ArenaScene extends Phaser.Scene {
         const anyActiveFires = Boolean(activeSlot);
         const skipBasicAttack = anyActiveFires;
         if (unavailableActiveTitle && teleportSkillFireIndex === undefined) {
+          const charge = this.addManaSplitAcrossActiveSlots(attacker, attacker.attacksRemaining);
+          const chargeDetails = formatManaChargeDetails(charge.details);
+          const chargeSuffix = chargeDetails ? `, charging ${chargeDetails}` : '';
+          if (chargeDetails) this.addCombatActionDetail(`Charged ${chargeDetails}`);
           this.gameState = {
             ...this.gameState,
             dice: this.gameState.dice.map((die) => die.instanceId === attacker.instanceId
@@ -7476,7 +7650,7 @@ export class ArenaScene extends Phaser.Scene {
           };
           const targetMessage = 'a valid target';
           this.addCombatActionDetail(`${unavailableActiveTitle} cannot find ${targetMessage}.`);
-          this.writeCombatLog(`${ownerName} ${this.getCombatDieName(attacker)} cannot find ${targetMessage} for ${unavailableActiveTitle} and skips!`);
+          this.writeCombatLog(`${ownerName} ${this.getCombatDieName(attacker)} cannot find ${targetMessage} for ${unavailableActiveTitle} and skips${chargeSuffix}!`);
           this.renderDice();
           this.renderEnemyDice();
           if (!(await this.delayCombatPaced(500))) {
@@ -7555,6 +7729,10 @@ export class ArenaScene extends Phaser.Scene {
             continue;
           }
           this.healingRetryReadyByInstance.delete(attacker.instanceId);
+          const charge = this.addManaSplitAcrossActiveSlots(attacker, attacker.attacksRemaining);
+          const chargeDetails = formatManaChargeDetails(charge.details);
+          const chargeSuffix = chargeDetails ? `, charging ${chargeDetails}` : '';
+          if (chargeDetails) this.addCombatActionDetail(`Charged ${chargeDetails}`);
           const ignoredAvoidTargetId = this.avoidChanceIgnoredTargetByInstance.get(attacker.instanceId);
           const ignoredAvoidTarget = ignoredAvoidTargetId
             ? this.gameState.dice.find((die) => die.instanceId === ignoredAvoidTargetId)
@@ -7563,6 +7741,8 @@ export class ArenaScene extends Phaser.Scene {
             ...this.gameState,
             dice: this.gameState.dice.map((die) => die.instanceId === attacker.instanceId ? { ...die, attacksRemaining: 0, hasFinishedAttacking: true } : die)
           };
+          this.renderDice();
+          this.renderEnemyDice();
           if (ignoredAvoidTarget) {
             const avoiderDefinition = this.getDefinitionForInstance(ignoredAvoidTarget);
             const avoidSkill = avoiderDefinition
@@ -7574,11 +7754,11 @@ export class ArenaScene extends Phaser.Scene {
             const avoiderName = this.getCombatDieName(ignoredAvoidTarget);
             const avoidSkillTitle = avoidSkill?.title ?? 'avoidance skill';
             this.addCombatActionDetail(`👁️ ${avoidSkillTitle}: ${this.getCombatDieName(attacker)} ignored ${avoiderName}.`);
-            this.writeCombatLog(`👁️ ${ownerName} ${this.getCombatDieName(attacker)} ignored its attack on ${avoiderName} because ${avoiderName}'s ${avoidSkillTitle} triggered.`);
+            this.writeCombatLog(`👁️ ${ownerName} ${this.getCombatDieName(attacker)} ignored its attack on ${avoiderName} because ${avoiderName}'s ${avoidSkillTitle} triggered${chargeSuffix}.`);
           } else {
             this.writeCombatLog(attackerMeta?.healOnAttack
-              ? `${ownerName} ${this.getCombatDieName(attacker)} has no damaged ally in range and skips!`
-              : `${ownerName} ${this.getCombatDieName(attacker)} is out of range and skips!`);
+              ? `${ownerName} ${this.getCombatDieName(attacker)} has no damaged ally in range and skips${chargeSuffix}!`
+              : `${ownerName} ${this.getCombatDieName(attacker)} is out of range and skips${chargeSuffix}!`);
           }
           if (!(await this.delayCombatPaced(500))) {
             timedOut = true;
@@ -7642,11 +7822,11 @@ export class ArenaScene extends Phaser.Scene {
             } else {
             const defs = this.getDefinitionsForCombat(attacker, target);
             const rawResult = executeAttack(this.gameState, attacker.instanceId, target.instanceId, defs, {
-              attacker: this.getDefinitionForInstance(attacker),
+              attacker: attackerDef,
               target: this.getDefinitionForInstance(target)
             });
             const multiplier = this.getCombanityDamageMultiplier(attacker, target);
-            const solitudeBonus = this.getSolitudeBasicAttackBonus(attacker, target);
+            const maxHpBonus = this.getMaxHpBasicAttackBonus(attacker, target);
             const offenseMult = this.getOffenseMultiplier(attacker);
             const ironRate = attackerMeta?.targetCurrentHpBonusRate ?? 0;
             const ironBaseBonus = Math.max(0, Math.floor(target.currentHealth * ironRate));
@@ -7680,7 +7860,7 @@ export class ArenaScene extends Phaser.Scene {
             const criticalDamageMultiplier = 2 + (gatedAttackerMeta?.criticalDamageIncrease ?? 0);
             const bearCrit = secureChance(this.getCriticalChance(criticalChance, true, attacker));
             const bearCritMult = bearCrit ? criticalDamageMultiplier : 1;
-             const proportionalDamage = ironBonus + solitudeBonus + giantHunter;
+             const proportionalDamage = ironBonus + maxHpBonus + giantHunter;
              const adjustedDamage = Math.max(1, Math.floor((scaledNonProportional + basicDamageBonus) * offenseMult * this.getDungeonCardAttackMultiplier(attacker) * executionBoost.multiplier * pipDamageMult * lowHpExploitMult * bearCritMult) + proportionalDamage);
             if (adjustedDamage > 200) AchievementStore.unlock(this, 'lotta_damage');
             const projectileCount = this.spendBasicAttack(attacker);
@@ -7733,9 +7913,15 @@ export class ArenaScene extends Phaser.Scene {
                 if (damage > 200) AchievementStore.unlock(this, 'lotta_damage');
                 targetDefeated = hit.defeated || hit.killed;
                 this.showDamageText(liveProjectileTarget, hit.dealt, bearCritMult > 1 || hit.critical ? '#ff3333' : this.statusEffects.hasFracture(liveProjectileTarget.instanceId) ? '#ff4fd8' : '#ffdf7a');
-                if (pipSiphonRate > 0) this.healDie(attacker.instanceId, Math.floor(hit.appliedDealt * pipSiphonRate), attacker);
+                if (pipSiphonRate > 0) {
+                  const siphonHeal = this.healDie(attacker.instanceId, Math.floor(hit.appliedDealt * pipSiphonRate), attacker);
+                  if (siphonHeal.appliedHealed > 0) {
+                    this.writeCombatLog(formatSiphonHealLine(this.getCombatDieName(attacker), siphonHeal.appliedHealed));
+                  }
+                }
                 await this.applyPassiveSkillEffects(attacker, liveProjectileTarget);
                 await this.applyDamageDefeatHooks(attacker, liveProjectileTarget, targetDefeated);
+                this.applyInfiltrationFirstHitStatus(attacker, liveProjectileTarget, infiltrationFirstHitMeta);
                 if (targetDefeated && !acquireTarget) break;
               }
             }
@@ -7810,7 +7996,15 @@ export class ArenaScene extends Phaser.Scene {
               : attackerMeta?.healOnAttack
                 ? basicHealAggregate
                   ? `${formatRicochetAggregationLabel(ownerName, this.getCombatDieName(attacker), 'heals', damage, basicHealCritical)}${details}!`
-                  : `${ownerName} ${this.getCombatDieName(attacker)} heals ${basicHealTarget.instanceId === attacker.instanceId ? 'itself' : this.getCombatDieName(basicHealTarget)}${projectileFeedback} for ${formatCombatAmount(damage, basicHealCritical, 'health')}${details}!`
+                  : formatBasicHealActionLabel(
+                    ownerName,
+                    this.getCombatDieName(attacker),
+                    basicHealTarget.instanceId === attacker.instanceId ? 'itself' : this.getCombatDieName(basicHealTarget),
+                    damage,
+                    basicHealCritical,
+                    projectileFeedback,
+                    details
+                  )
                 : basicDamageAggregate
                   ? `${formatRicochetAggregationLabel(ownerName, this.getCombatDieName(attacker), 'attacks', damage, basicAttackCritical || ricochetCritical)}${details}!`
                   : `${ownerName} ${this.getCombatDieName(attacker)} attacks ${basicAttackTargetCount > 1 ? `${basicAttackTargetCount} foes` : this.getCombatDieName(target)}${projectileFeedback} for ${formatCombatAmount(damage, basicAttackCritical, 'damage')}${shieldFeedback}${details}!`
@@ -7880,7 +8074,7 @@ export class ArenaScene extends Phaser.Scene {
     this.restoreEnemyFogForNewTurn();
     if (this.deuciferBossPending) this.summonDeuciferBoss();
     await this.maybeRunDiceCardDraft();
-    if (this.configRandomMode && this.activeRandomModifier === 'Necromancy' && this.gameState.turn > 1) {
+    if (this.configRandomMode && isNecromancyGamemode(this.activeRandomModifier) && this.gameState.turn > 1) {
       this.applyNecromancyTurnEffect();
     }
     this.updateTurnLabel();
@@ -7910,60 +8104,29 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private applyNecromancyTurnEffect() {
-    const allDefinitions = getAllDiceDefinitions(this);
-    const owners: Array<'player' | 'enemy'> = this.activeChallenge === 'dungeon' ? ['player'] : ['player', 'enemy'];
-    owners.forEach((ownerId) => {
-      const destroyed = this.gameState.dice.filter((d) => d.ownerId === ownerId && d.isDestroyed);
-      if (destroyed.length > 0) {
-        const chosen = destroyed[Phaser.Math.Between(0, destroyed.length - 1)];
-        if (!chosen) return;
-        this.defeatEventIdByInstance.delete(chosen.instanceId);
-        if (chosen.instanceId.includes('-necro-')) this.instanceTalentIndices.set(chosen.instanceId, null);
-        const restoredDefinition = this.getDefinitionForInstance(chosen);
-        const restoredMaxHealth = Math.max(
-          1,
-          Math.floor(chosen.maxHealth),
-          restoredDefinition ? Math.max(1, Math.floor(restoredDefinition.health)) : 0
-        );
-        this.gameState = {
-          ...this.gameState,
-          dice: this.gameState.dice.map((d) => d.instanceId === chosen.instanceId
-          ? { ...d, isDestroyed: false, maxHealth: restoredMaxHealth, currentHealth: restoredMaxHealth, zone: 'hand', gridPosition: undefined }
-          : d)
-        };
-        return;
-      }
-      const bestClass = Math.max(1, ...this.gameState.dice
-        .filter((d) => d.ownerId === ownerId)
-        .map((d) => this.instanceClassLevels.get(d.instanceId) ?? 1));
-      const baseDef = allDefinitions[Phaser.Math.Between(0, allDefinitions.length - 1)];
-      if (!baseDef) return;
-      const def = this.applyClassProgress(baseDef, bestClass);
-      const effectiveDefinition = this.applyDungeonCardDefinitionForOwner(def, ownerId, bestClass);
-      const maxHealth = Math.max(1, Math.floor(effectiveDefinition.health));
-      const newId = `${ownerId}-${def.typeId}-necro-${Date.now()}-${Phaser.Math.Between(1, 9999)}`;
-      this.gameState = {
-        ...this.gameState,
-        dice: [...this.gameState.dice, {
-          instanceId: newId,
-          ownerId,
-          typeId: def.typeId,
-          maxHealth,
-          currentHealth: maxHealth,
-          attacksRemaining: 1,
-          zone: 'hand',
-          gridPosition: undefined,
-          isDestroyed: false,
-          hasFinishedAttacking: false
-        }]
-      };
-      this.instanceDefinitionOverrides.set(newId, def);
-      this.instanceClassLevels.set(newId, bestClass);
-      this.instanceTalentIndices.set(newId, null);
+    const result = resolveNecromancyTurn({
+      state: this.gameState,
+      activeChallenge: this.activeChallenge,
+      definitions: getAllDiceDefinitions(this),
+      getDefinition: (die) => this.getDefinitionForInstance(die),
+      getClassLevel: (instanceId) => this.instanceClassLevels.get(instanceId) ?? 1,
+      applyClassProgress: (definition, classLevel) => this.applyClassProgress(definition, classLevel),
+      applyDungeonCardDefinitionForOwner: (definition, ownerId, classLevel) =>
+        this.applyDungeonCardDefinitionForOwner(definition, ownerId, classLevel),
+      randomInt: (min, max) => Phaser.Math.Between(min, max),
+      now: Date.now()
     });
-    this.writeCombatLog(this.activeChallenge === 'dungeon'
-      ? 'Necromancy: a die has been revived or conjured for you.'
-      : 'Necromancy: a die has been revived or conjured for both sides.');
+    this.gameState = result.state;
+    result.revivedIds.forEach((instanceId) => {
+      this.defeatEventIdByInstance.delete(instanceId);
+      if (isNecromancyInstance(instanceId)) this.instanceTalentIndices.set(instanceId, null);
+    });
+    result.summoned.forEach(({ die, definition, classLevel }) => {
+      this.instanceDefinitionOverrides.set(die.instanceId, definition);
+      this.instanceClassLevels.set(die.instanceId, classLevel);
+      this.instanceTalentIndices.set(die.instanceId, null);
+    });
+    this.writeCombatLog(getNecromancyLog(this.activeChallenge));
   }
 
   private refreshHandAfterPoisonEffects() {
@@ -8013,7 +8176,7 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private isBerserkActive(die: DiceInstanceState): boolean {
-    const definition = this.getDefinitionForInstance(die);
+    const definition = this.getConditionedDefinitionForInstance(die);
     if (!definition || die.isDestroyed || die.maxHealth <= 0) return false;
     const meta = getRuntimeSkillMeta(definition);
 
@@ -8148,7 +8311,7 @@ export class ArenaScene extends Phaser.Scene {
     if (armorShred && armorShred.rate > 0) damage = Math.max(1, Math.floor(damage * (1 + armorShred.rate)));
     const before = this.gameState.dice.find((targetDie) => targetDie.instanceId === instanceId);
     const grantOnDamagedShield = (targetDie: DiceInstanceState, incomingDamage: number) => {
-      const definition = this.getDefinitionForInstance(targetDie);
+      const definition = this.getConditionedDefinitionForInstance(targetDie);
       if (!definition) return;
       const classLevel = this.instanceClassLevels.get(instanceId) ?? 1;
       const onDamagedSkill = getValidSkillDefinitions(definition).find((skill) => skill.type === 'OnDamaged');
@@ -8174,7 +8337,10 @@ export class ArenaScene extends Phaser.Scene {
       }
       this.applySkillHealingResult(targetDie, onDamagedResult, 'OnDamaged');
       const onDamagedShield = onDamagedResult.shieldGain && onDamagedResult.shieldGain > 0
-        ? Math.max(1, Math.ceil(onDamagedResult.shieldGain * this.getSkillSupportMultiplier(targetDie)))
+        ? resolveShieldGainAmount(onDamagedResult.shieldGain, {
+            supportMultiplier: this.getSkillSupportMultiplier(targetDie),
+            damageMultiplier: this.getDungeonCardAttackMultiplier(targetDie)
+          })
         : 0;
       if (onDamagedShield > 0) {
         this.grantShield(targetDie, onDamagedShield);
@@ -8203,7 +8369,7 @@ export class ArenaScene extends Phaser.Scene {
     const after = nextState.dice.find((die) => die.instanceId === instanceId);
     let resolvedState = nextState;
     if (before && after) {
-      const definition = this.getDefinitionForInstance(before);
+      const definition = this.getConditionedDefinitionForInstance(before);
       const classLevel = this.instanceClassLevels.get(instanceId) ?? 1;
       if (definition) {
         const onDamagedSkill = getValidSkillDefinitions(definition).find((skill) => skill.type === 'OnDamaged');
@@ -8250,7 +8416,10 @@ export class ArenaScene extends Phaser.Scene {
           this.gameState = resolvedState;
         }
         const onDamagedShield = !after.isDestroyed && onDamagedResult.shieldGain && onDamagedResult.shieldGain > 0
-          ? Math.max(1, Math.ceil(onDamagedResult.shieldGain * this.getSkillSupportMultiplier(after)))
+          ? resolveShieldGainAmount(onDamagedResult.shieldGain, {
+              supportMultiplier: this.getSkillSupportMultiplier(after),
+              damageMultiplier: this.getDungeonCardAttackMultiplier(after)
+            })
           : 0;
         if (onDamagedShield > 0) {
           this.grantShield(after, onDamagedShield);
@@ -8263,7 +8432,7 @@ export class ArenaScene extends Phaser.Scene {
       }
     }
     if (before && after && !after.isDestroyed) {
-      const definition = this.getDefinitionForInstance(before);
+      const definition = this.getConditionedDefinitionForInstance(before);
       const classLevel = this.instanceClassLevels.get(before.instanceId) ?? 1;
       if (definition) {
         const revengeSkill = getValidSkillDefinitions(definition).find((skill) => skill.modifiers?.hasRevenge === true && skill.modifiers.revengeThresholdRate !== undefined);
@@ -8478,15 +8647,17 @@ export class ArenaScene extends Phaser.Scene {
     });
   }
 
-  private getSolitudeBasicAttackBonus(attacker: DiceInstanceState, target: DiceInstanceState): number {
-    const definition = this.getDefinitionForInstance(attacker);
+  private getMaxHpBasicAttackBonus(attacker: DiceInstanceState, target: DiceInstanceState): number {
+    const definition = this.getConditionedDefinitionForInstance(attacker);
     if (!definition || !attacker.gridPosition) return 0;
     const meta = getRuntimeSkillMeta(definition);
-    if (!meta.checkForAdjacentAllies || meta.targetMaxHpBonusRate === undefined) return 0;
-    if (meta.checkForAdjacentAllies && this.hasAdjacentAlly(attacker)) return 0;
-    if (meta.checkForAdjacentFoes && this.hasAdjacentFoe(attacker)) return 0;
-    const bossMitigation = this.isBossDie(target) ? 0.25 : 1;
-    return Math.max(1, Math.floor(target.maxHealth * meta.targetMaxHpBonusRate * bossMitigation));
+    return resolveMaxHpBasicAttackBonus(
+      meta,
+      target.maxHealth,
+      this.isBossDie(target),
+      meta.checkForAdjacentAllies ? this.hasAdjacentAlly(attacker) : false,
+      meta.checkForAdjacentFoes ? this.hasAdjacentFoe(attacker) : false
+    );
   }
 
   private getAllyHealingDistance(healer: DiceInstanceState, ally: DiceInstanceState): number {
@@ -8617,7 +8788,7 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private getLeonFuriousClawDamage(attacker: DiceInstanceState, target: DiceInstanceState): { damage: number; critical: boolean } {
-    const definition = this.getDefinitionForInstance(attacker);
+    const definition = this.getConditionedDefinitionForInstance(attacker);
     if (!definition) return { damage: 0, critical: false };
     const meta = getRuntimeSkillMeta(definition);
     const critical = secureChance(this.getCriticalChance(meta.criticalChanceIncrease ?? 0, true, attacker));
@@ -8662,8 +8833,9 @@ export class ArenaScene extends Phaser.Scene {
     this.checkDeathTransformCondition(defeated);
     const liveDefeated = this.gameState.dice.find((die) => die.instanceId === defeated.instanceId);
     if (!liveDefeated?.isDestroyed) {
+      this.combanityReplacementTrackers.get(defeated.ownerId)?.recordLoadoutRevive(defeated.instanceId);
       this.defeatEventIdByInstance.delete(defeated.instanceId);
-      const revivedDefinition = this.getDefinitionForInstance(liveDefeated);
+      const revivedDefinition = this.getConditionedDefinitionForInstance(liveDefeated);
       const revivedClassLevel = this.instanceClassLevels.get(liveDefeated.instanceId) ?? 1;
       const revivedNuclear = revivedDefinition
         ? getValidSkillDefinitions(revivedDefinition).some((skill) => skill.type === 'OnDeath'
@@ -8676,6 +8848,8 @@ export class ArenaScene extends Phaser.Scene {
       }
       return;
     }
+    this.syncCombanityReplacements(liveDefeated.ownerId);
+    this.combanityReplacementTrackers.get(liveDefeated.ownerId)?.recordLoadoutDefeat(liveDefeated.instanceId);
     this.writeDefeatLog(defeated);
     this.recordDungeonCardKill(defeated);
     await this.applyOnDeathSkillEffects(defeated, attacker);
@@ -8704,6 +8878,44 @@ export class ArenaScene extends Phaser.Scene {
     if (!Number.isFinite(amount) || amount <= 0) return;
     this.shieldHpByInstance.set(target.instanceId, (this.shieldHpByInstance.get(target.instanceId) ?? 0) + amount);
     this.writeCombatLog(`${this.getQualifiedCombatDieName(target)} gains ${formatCompact(amount)} shield!`);
+  }
+
+  private applyInfiltrationFirstHitStatus(
+    attacker: DiceInstanceState,
+    target: DiceInstanceState,
+    meta: ReturnType<typeof getRuntimeSkillMeta>
+  ) {
+    if (this.infiltrationFirstHitAppliedByInstance.has(attacker.instanceId)) return;
+    if (!this.infiltratedBoardSideByInstance.has(attacker.instanceId)) return;
+    const effect = meta.infiltrationFirstHitStatus;
+    if (!effect) return;
+    const liveTarget = this.gameState.dice.find((die) => die.instanceId === target.instanceId && !die.isDestroyed);
+    if (!liveTarget) return;
+    const definition = this.getDefinitionForInstance(attacker);
+    if (!definition) return;
+    const duration = this.getSkillDurationTurns(getStatusEffectDuration(meta, effect) ?? meta.statusDuration);
+    if (!duration) return;
+    const application: StatusEffectApplication = {
+      source: attacker,
+      target: liveTarget,
+      effect,
+      duration,
+      maxStacks: meta.maxStacks
+    };
+    if (effect === 'poison') {
+      const pips = attacker.ownerId === 'player' ? (this.dicePips.get(attacker.instanceId) ?? 1) : (this.enemyDicePips.get(attacker.instanceId) ?? 1);
+      application.damage = resolvePipScaledDamage(meta.poisonDamage, definition.attack, meta.poisonDamageRate, meta.poisonDamageRatesByPip, pips);
+    } else if (effect === 'ignition') {
+      application.rate = meta.ignitionRate;
+    } else if (effect === 'fracture') {
+      application.rate = meta.armorShredRate;
+    } else if (effect === 'slow') {
+      application.delta = -1;
+    }
+    if ((effect === 'ignition' || effect === 'fracture') && application.rate === undefined) return;
+    this.infiltrationFirstHitAppliedByInstance.add(attacker.instanceId);
+    this.applyStatusApplications([application]);
+    this.writeStatusApplicationFeedback(attacker, liveTarget, effect, duration);
   }
 
   private applyStatusApplications(applications: StatusEffectApplication[] | undefined) {
@@ -8783,14 +8995,15 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private async applyPassiveSkillEffects(attacker: DiceInstanceState, target?: DiceInstanceState, passiveSkillIndex?: number) {
-    const definition = this.getDefinitionForInstance(attacker);
-    if (!definition) return;
+    const rawDefinition = this.getDefinitionForInstance(attacker);
+    if (!rawDefinition) return;
+    if (passiveSkillIndex !== undefined && this.isSkillSlotBlockedByAdjacency(attacker, rawDefinition, 'Passive', passiveSkillIndex)) return;
+    const definition = this.getConditionedDefinitionForInstance(attacker, rawDefinition) ?? rawDefinition;
     const meta = getRuntimeSkillMetaForTrigger(definition, 'Passive', passiveSkillIndex);
     const classLevel = this.instanceClassLevels.get(attacker.instanceId) ?? 1;
-    const targetBoardSide = target ? this.getBoardSideForDie(target) : undefined;
-    const boardSideTargets = target && targetBoardSide
-      ? this.getLivingDiceOnBoardSide(targetBoardSide).filter((die) => die.ownerId === target.ownerId)
-      : [];
+    const foeTargets = this.gameState.dice.filter((die) =>
+      die.ownerId !== attacker.ownerId && die.zone === 'board' && !die.isDestroyed && die.gridPosition
+    );
 
     const pips = attacker.ownerId === 'player'
       ? (this.dicePips.get(attacker.instanceId) ?? 1)
@@ -8798,7 +9011,7 @@ export class ArenaScene extends Phaser.Scene {
     const passiveSkill = getValidSkillDefinitions(definition).find((skill) => skill.type === 'Passive');
     const result = this.combatOrchestrator.runSync(
       this.getCombatFlowContext('Passive', attacker, target, 'Passive', passiveSkill?.title),
-      () => executePassiveSkillEffects(attacker, definition, classLevel, target, boardSideTargets, pips, passiveSkillIndex, (die) => this.getFootprintForDie(die)),
+      () => executePassiveSkillEffects(attacker, definition, classLevel, target, foeTargets, pips, passiveSkillIndex, (die) => this.getFootprintForDie(die), (die) => this.getBoardSideForDie(die)),
       {}
     );
     this.applySkillGrowth(attacker.instanceId, result);
@@ -8826,62 +9039,62 @@ export class ArenaScene extends Phaser.Scene {
       this.gameState = this.grantFoeAttacks(attacker, result.grantAttacksToFoe, this.gameState);
     }
 
-    if (result.splashTargets?.length && target) {
-      const splashTargets = this.getFootprintTargetsWithin(target, boardSideTargets, 1);
-      if (splashTargets.length > 0) this.playSplashSfxForDie(attacker, meta);
+    const splashTargets = result.splashTargets?.filter((die) => this.isLiveDie(die)) ?? [];
+    if (splashTargets.length > 0 && target) {
+      this.playSplashSfxForDie(attacker, meta);
       for (const die of splashTargets) {
         const dealt = Math.max(1, Math.ceil((result.splashDamageAmount ?? meta.splashDamage ?? definition.attack) * this.getCombanityDamageMultiplier(attacker, die) * this.getDiceCardSkillDamageMultiplier(attacker)));
         const splashHit = this.applyDamageWithRevive(die.instanceId, dealt, { source: attacker });
         this.gameState = splashHit.state;
         this.showDamageText(die, splashHit.dealt, '#ff9f58');
         await this.applyDamageDefeatHooks(attacker, die, splashHit.defeated || splashHit.killed);
-        this.animateSkillEffect('fire', attacker, die);
+        this.animateAreaSkillEffect('splash', attacker, die);
         this.addCombatActionDetail(`Fire splash hit ${this.getCombatDieName(die)} for ${this.formatDamageFeedback(splashHit)}`);
       }
     }
 
     if (result.chainTarget && target) {
-      this.playPassiveSkillSfxForDie(attacker, meta);
-      const chainTargets = this.getChainJumpTargetsForArena(attacker, result.chainTarget, meta);
-      let chainSource = target;
-      for (const chainVictim of chainTargets) {
-        if (chainVictim.isDestroyed) continue;
-        const sourceCenter = this.getTileCenter(chainSource);
-        const chainTargetCenter = this.getTileCenter(chainVictim);
-        if (sourceCenter && chainTargetCenter) {
-          AnimationManager.animateElectricChain(this, sourceCenter.x, sourceCenter.y, chainTargetCenter.x, chainTargetCenter.y, 220, this.getCombatPacingMultiplier());
+      const chainTargets = this.getChainJumpTargetsForArena(attacker, result.chainTarget, meta)
+        .filter((die) => this.isLiveDie(die));
+      if (chainTargets.length > 0) {
+        this.playPassiveSkillSfxForDie(attacker, meta);
+        let chainSource = target;
+        for (const chainVictim of chainTargets) {
+          this.animateChainLink(chainSource, chainVictim);
+          const dealt = Math.max(1, Math.ceil((result.chainDamageAmount ?? meta.chainDamage ?? definition.attack) * this.getCombanityDamageMultiplier(attacker, chainVictim) * this.getDiceCardSkillDamageMultiplier(attacker)));
+          const chainHit = this.applyDamageWithRevive(chainVictim.instanceId, dealt, { source: attacker });
+          this.gameState = chainHit.state;
+          this.showDamageText(chainVictim, chainHit.dealt, '#fff176');
+          await this.applyDamageDefeatHooks(attacker, chainVictim, chainHit.defeated || chainHit.killed);
+          this.addCombatActionDetail(`Electric chain hit ${this.getCombatDieName(chainVictim)} for ${this.formatDamageFeedback(chainHit)}`);
+          chainSource = chainVictim;
         }
-        const dealt = Math.max(1, Math.ceil((result.chainDamageAmount ?? meta.chainDamage ?? definition.attack) * this.getCombanityDamageMultiplier(attacker, chainVictim) * this.getDiceCardSkillDamageMultiplier(attacker)));
-        const chainHit = this.applyDamageWithRevive(chainVictim.instanceId, dealt, { source: attacker });
-        this.gameState = chainHit.state;
-        this.showDamageText(chainVictim, chainHit.dealt, '#fff176');
-        await this.applyDamageDefeatHooks(attacker, chainVictim, chainHit.defeated || chainHit.killed);
-        this.addCombatActionDetail(`Electric chain hit ${this.getCombatDieName(chainVictim)} for ${this.formatDamageFeedback(chainHit)}`);
-        chainSource = chainVictim;
       }
     }
 
-    if (result.heatwaveDamageAmount !== undefined && attacker.gridPosition) {
-      if (!result.splashTargets?.length) this.playSplashSfxForDie(attacker, meta);
-      const enemyOwner = attacker.ownerId === 'player' ? 'enemy' : 'player';
-      const attackerBoardSide = this.getBoardSideForDie(attacker);
-      const heatwaveTargets = this.gameState.dice.filter((candidate) =>
-        candidate.ownerId === enemyOwner && candidate.zone === 'board' && !candidate.isDestroyed && candidate.gridPosition &&
-        this.getFootprintRowDistance(attacker, candidate) <= 1 &&
-        (this.getBoardSideForDie(candidate) === attackerBoardSide
-          ? this.getFootprintChebyshevDistance(attacker, candidate) <= 1
-          : this.getDistanceWithBoardSides(attacker, candidate) <= 1));
-      const heatwaveHits: Array<{ target: DiceInstanceState; dealt: number; critical?: boolean }> = [];
-      for (const heatwaveTarget of heatwaveTargets) {
-        const dealt = Math.max(1, Math.floor(result.heatwaveDamageAmount * this.getCombanityDamageMultiplier(attacker, heatwaveTarget) * this.getDiceCardSkillDamageMultiplier(attacker)));
-        const heatwaveHit = this.applyDamageWithRevive(heatwaveTarget.instanceId, dealt, { source: attacker });
-        this.gameState = heatwaveHit.state;
-        this.showDamageText(heatwaveTarget, heatwaveHit.dealt, '#ff7a35');
-        this.animateSkillEffect('heatwave', attacker, heatwaveTarget);
-        await this.applyDamageDefeatHooks(attacker, heatwaveTarget, heatwaveHit.defeated || heatwaveHit.killed);
-        heatwaveHits.push({ target: heatwaveTarget, dealt: heatwaveHit.dealt, critical: heatwaveHit.critical });
+    if (result.heatwaveDamageAmount !== undefined && target?.gridPosition) {
+      const heatwaveRadius = Math.max(1, Math.floor(meta.heatwaveRadius ?? 1));
+      const heatwaveTargets = selectHeatwaveTargets(
+        attacker,
+        this.gameState.dice,
+        heatwaveRadius,
+        (die) => this.getFootprintForDie(die),
+        (die) => this.getBoardSideForDie(die)
+      );
+      if (heatwaveTargets.length > 0) {
+        if (splashTargets.length === 0) this.playSplashSfxForDie(attacker, meta);
+        this.animateAreaSkillEffect('heatwave', attacker, attacker);
+        const heatwaveHits: Array<{ target: DiceInstanceState; dealt: number; critical?: boolean }> = [];
+        for (const heatwaveTarget of heatwaveTargets) {
+          const dealt = Math.max(1, Math.floor(result.heatwaveDamageAmount * this.getCombanityDamageMultiplier(attacker, heatwaveTarget) * this.getDiceCardSkillDamageMultiplier(attacker)));
+          const heatwaveHit = this.applyDamageWithRevive(heatwaveTarget.instanceId, dealt, { source: attacker });
+          this.gameState = heatwaveHit.state;
+          this.showDamageText(heatwaveTarget, heatwaveHit.dealt, '#ff7a35');
+          await this.applyDamageDefeatHooks(attacker, heatwaveTarget, heatwaveHit.defeated || heatwaveHit.killed);
+          heatwaveHits.push({ target: heatwaveTarget, dealt: heatwaveHit.dealt, critical: heatwaveHit.critical });
+        }
+        this.writeHeatwaveFeedback(attacker, heatwaveHits);
       }
-      this.writeHeatwaveFeedback(attacker, heatwaveHits);
     }
 
     if (meta.hasPierce === true && target) {
@@ -8909,8 +9122,9 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private async applyActiveSkillEffects(attacker: DiceInstanceState, target: DiceInstanceState | undefined, activeSlot: { key: string; title: string; manaNeeded: number; skillIndex?: number }) {
-    const definition = this.getDefinitionForInstance(attacker);
-    if (!definition) return;
+    const rawDefinition = this.getDefinitionForInstance(attacker);
+    if (!rawDefinition || this.isSkillSlotBlockedByAdjacency(attacker, rawDefinition, 'Active', activeSlot.skillIndex)) return;
+    const definition = this.getConditionedDefinitionForInstance(attacker, rawDefinition) ?? rawDefinition;
     const meta = getRuntimeSkillMetaForTrigger(definition, 'Active', activeSlot.skillIndex);
     const applyDirectDamage = (victim: DiceInstanceState, baseDamage: number): { dealt: number; absorbed: number; defeated: boolean; killed: boolean; critical: boolean } => {
       const skillAdjustedDamage = applySkillDamageModifiers(baseDamage, attacker, victim, meta);
@@ -8982,13 +9196,13 @@ export class ArenaScene extends Phaser.Scene {
         const meteorBoardSide = origin.boardSide;
         this.animateMeteorImpact(meteorBoardSide, origin);
         await this.delayCombatVisualPaced(1000);
-        const impactTiles = this.getPlusPatternTiles(origin);
+        const impactTiles = getConnectedPlusPatternTiles(origin);
         this.spawnPools(attacker, poolType, meteorBoardSide, origin, poolPattern, poolDuration);
         const meteorVictimIds = new Set<string>();
         for (const tile of impactTiles) {
           const victims = this.gameState.dice.filter((d) =>
             d.zone === 'board' && !d.isDestroyed && d.ownerId === enemyOwner
-            && this.getBoardSideForDie(d) === meteorBoardSide
+            && this.getBoardSideForDie(d) === tile.boardSide
             && this.getFootprintCells(d).some((cell) => cell.row === tile.row && cell.col === tile.col));
           for (const victim of victims) {
             if (meteorVictimIds.has(victim.instanceId)) continue;
@@ -9069,7 +9283,10 @@ export class ArenaScene extends Phaser.Scene {
 
     if (result.shieldGain !== undefined) {
       this.playSkillSfxForDie(attacker, meta);
-      const shieldGain = Math.max(1, Math.ceil(result.shieldGain * this.getSkillSupportMultiplier(attacker)));
+      const shieldGain = resolveShieldGainAmount(result.shieldGain, {
+        supportMultiplier: this.getSkillSupportMultiplier(attacker),
+        damageMultiplier: this.getDungeonCardAttackMultiplier(attacker)
+      });
       this.grantShield(attacker, shieldGain);
       if (result.shieldTurns !== undefined) {
         const durationTurns = this.getSkillDurationTurns(result.shieldTurns);
@@ -9079,45 +9296,60 @@ export class ArenaScene extends Phaser.Scene {
     }
 
     if (result.activeSplashDamageAmount !== undefined && target?.gridPosition) {
-      const targetBoardSide = this.getBoardSideForDie(target);
-      const splashTargets = this.getFootprintTargetsWithin(target, this.getLivingDiceOnBoardSide(targetBoardSide), 1);
+      const splashTargets = selectFoeAreaTargets(
+        attacker.ownerId,
+        target,
+        this.gameState.dice,
+        1,
+        (die) => this.getFootprintForDie(die),
+        (die) => this.getBoardSideForDie(die)
+      );
       for (const splashTarget of splashTargets) {
         const hit = applyDirectDamage(splashTarget, result.activeSplashDamageAmount);
         this.showDamageText(splashTarget, hit.dealt, '#ff9f58');
-        this.animateSkillEffect('fire', attacker, splashTarget);
+        this.animateAreaSkillEffect('splash', attacker, splashTarget);
         await this.applyDamageDefeatHooks(attacker, splashTarget, hit.defeated || hit.killed);
         this.addCombatActionDetail(`Active splash hit ${this.getCombatDieName(splashTarget)} for ${this.formatDamageFeedback(hit)}`);
       }
     }
 
     if (result.heatwaveDamageAmount !== undefined && target?.gridPosition) {
-      const targetBoardSide = this.getBoardSideForDie(target);
-      const heatwaveTargets = this.getFootprintTargetsWithin(target, this.getLivingDiceOnBoardSide(targetBoardSide), 1);
-      const heatwaveHits: Array<{ target: DiceInstanceState; dealt: number; critical?: boolean }> = [];
-      for (const heatwaveTarget of heatwaveTargets) {
-        const hit = applyDirectDamage(heatwaveTarget, result.heatwaveDamageAmount);
-        this.showDamageText(heatwaveTarget, hit.dealt, '#ff7a35');
-        this.animateSkillEffect('heatwave', attacker, heatwaveTarget);
-        await this.applyDamageDefeatHooks(attacker, heatwaveTarget, hit.defeated || hit.killed);
-        heatwaveHits.push({ target: heatwaveTarget, dealt: hit.dealt, critical: hit.critical });
+      const heatwaveRadius = Math.max(1, Math.floor(meta.heatwaveRadius ?? 1));
+      const heatwaveTargets = selectHeatwaveTargets(
+        attacker,
+        this.gameState.dice,
+        heatwaveRadius,
+        (die) => this.getFootprintForDie(die),
+        (die) => this.getBoardSideForDie(die)
+      );
+      if (heatwaveTargets.length > 0) {
+        this.animateAreaSkillEffect('heatwave', attacker, attacker);
+        const heatwaveHits: Array<{ target: DiceInstanceState; dealt: number; critical?: boolean }> = [];
+        for (const heatwaveTarget of heatwaveTargets) {
+          const hit = applyDirectDamage(heatwaveTarget, result.heatwaveDamageAmount);
+          this.showDamageText(heatwaveTarget, hit.dealt, '#ff7a35');
+          await this.applyDamageDefeatHooks(attacker, heatwaveTarget, hit.defeated || hit.killed);
+          heatwaveHits.push({ target: heatwaveTarget, dealt: hit.dealt, critical: hit.critical });
+        }
+        this.writeHeatwaveFeedback(attacker, heatwaveHits);
       }
-      this.writeHeatwaveFeedback(attacker, heatwaveHits);
     }
 
     if (result.chainTarget) {
-      const chainBoardSide = target ? this.getBoardSideForDie(target) : undefined;
       const firstChainTarget = result.chainTarget.instanceId !== target?.instanceId
         ? result.chainTarget
-        : target && chainBoardSide
+        : target
           ? this.findChainJumpTargetForArena(attacker, target, meta)
           : undefined;
+      let chainSource = target ?? firstChainTarget ?? result.chainTarget;
       for (const chainVictim of this.getChainJumpTargetsForArena(attacker, firstChainTarget, meta)) {
-        if (chainVictim.isDestroyed) continue;
+        if (!this.isLiveDie(chainVictim)) continue;
+        this.animateChainLink(chainSource, chainVictim);
         const hit = applyDirectDamage(chainVictim, result.chainDamageAmount ?? definition.attack);
         this.showDamageText(chainVictim, hit.dealt, '#fff176');
-        this.animateSkillEffect('electric', attacker, chainVictim);
         await this.applyDamageDefeatHooks(attacker, chainVictim, hit.defeated || hit.killed);
         this.addCombatActionDetail(`Chain hit ${this.getCombatDieName(chainVictim)} for ${this.formatDamageFeedback(hit)}`);
+        chainSource = chainVictim;
       }
     }
 
@@ -9166,10 +9398,14 @@ export class ArenaScene extends Phaser.Scene {
       let totalDamage = 0;
       let defeatedCount = 0;
       let anyCritical = false;
+      const cardHitCounts = new Map<string, number>();
+      const attackerCenter = this.getTileCenter(attacker);
+      const cardAccent = this.getDieAccentColor(attacker);
       for (let hitIndex = 0; hitIndex < hitCount; hitIndex++) {
         const livingFoes = this.gameState.dice.filter((die) => die.ownerId !== attacker.ownerId && die.zone === 'board' && !die.isDestroyed);
-        const victim = securePick(livingFoes);
+        const victim = selectCardSwarmTarget(livingFoes, cardHitCounts, (die) => this.getDistanceWithBoardSides(attacker, die));
         if (!victim) break;
+        cardHitCounts.set(victim.instanceId, (cardHitCounts.get(victim.instanceId) ?? 0) + 1);
         const randomDamage = orbitMeta?.randomDamage
           ? secureRandomBetween(orbitMeta.randomDamage.min, orbitMeta.randomDamage.max)
           : Math.max(1, definition?.attack ?? 1);
@@ -9180,7 +9416,21 @@ export class ArenaScene extends Phaser.Scene {
         anyCritical = anyCritical || hit.critical;
         if (hit.defeated || hit.killed) defeatedCount += 1;
         this.showDamageText(victim, hit.dealt, '#ffd84d');
-        this.animateSkillEffect('physical', attacker, victim);
+        const victimCenter = this.getTileCenter(victim);
+        if (attackerCenter && victimCenter) {
+          const angle = (Math.PI * 2 * hitIndex) / Math.max(1, hitCount) - Math.PI / 2;
+          AnimationManager.animateCardStrike(
+            this,
+            attackerCenter.x + Math.cos(angle) * 28,
+            attackerCenter.y + Math.sin(angle) * 28,
+            victimCenter.x,
+            victimCenter.y,
+            cardAccent,
+            this.getCombatPacingMultiplier()
+          );
+        } else {
+          this.animateSkillEffect('physical', attacker, victim);
+        }
         await this.applyDamageDefeatHooks(attacker, victim, hit.defeated || hit.killed);
         this.addCombatActionDetail(`Card Swarm hit ${this.getCombatDieName(victim)} for ${this.formatDamageFeedback(hit)}`);
       }
@@ -9246,8 +9496,7 @@ export class ArenaScene extends Phaser.Scene {
         AnimationManager.animateElementalSkill(this, x, y, 'wind', { tint: 0x9fe7d9, animated: false }, this.getCombatPacingMultiplier());
       }
       const projectileCountIncrease = Number.isFinite(result.projectileCountIncrease) ? Math.max(0, result.projectileCountIncrease) : 0;
-      const galeExtension = this.getDungeonCardEffectsForDie(attacker)?.galeDurationBonus ?? 0;
-      const projectileCountTurns = (Number.isFinite(result.projectileCountTurns) ? Math.max(1, result.projectileCountTurns) : 1) + galeExtension;
+      const projectileCountTurns = Number.isFinite(result.projectileCountTurns) ? Math.max(1, result.projectileCountTurns) : 1;
       const count = Math.max(1, 1 + projectileCountIncrease);
       this.basicAttacksPerAttackByInstance.set(attacker.instanceId, { count, turns: projectileCountTurns });
       this.recordAttackCountEffect(attacker.instanceId, projectileCountIncrease);
@@ -9278,8 +9527,7 @@ export class ArenaScene extends Phaser.Scene {
     }
 
     if (meta.disableManaGain && meta.skillDuration !== undefined && meta.skillDuration > 0) {
-      const galeExtension = this.getDungeonCardEffectsForDie(attacker)?.galeDurationBonus ?? 0;
-      this.manaPausedTurnsByInstance.set(attacker.instanceId, meta.skillDuration + galeExtension);
+      this.manaPausedTurnsByInstance.set(attacker.instanceId, meta.skillDuration);
     }
 
     this.applyStatusApplications(result.statusApplications);
@@ -9411,7 +9659,7 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private async applyOnTransformedSkillEffects(transformed: DiceInstanceState) {
-    const definition = this.getDefinitionForInstance(transformed);
+    const definition = this.getConditionedDefinitionForInstance(transformed);
     if (!definition) return;
     const classLevel = this.instanceClassLevels.get(transformed.instanceId) ?? 1;
     const transformedSkill = getValidSkillDefinitions(definition).find((skill) => skill.type === 'OnTransformed');
@@ -9493,7 +9741,7 @@ export class ArenaScene extends Phaser.Scene {
   private async applyCombatEndSkills() {
     const boardDice = this.gameState.dice.filter((die) => die.zone === 'board' && !die.isDestroyed);
     for (const die of boardDice) {
-      const definition = this.getDefinitionForInstance(die);
+      const definition = this.getConditionedDefinitionForInstance(die);
       if (!definition) continue;
       const classLevel = this.instanceClassLevels.get(die.instanceId) ?? 1;
       const endSkill = getValidSkillDefinitions(definition).find((skill) => skill.type === 'CombatEnd');
@@ -9713,10 +9961,7 @@ export class ArenaScene extends Phaser.Scene {
     const classLevel = this.instanceClassLevels.get(attacker.instanceId) ?? 1;
     const base = this.definitions.get(plague.typeId);
     if (!base) return;
-    const cardEffects = this.getDungeonCardEffectsForDie(attacker);
-    const healthRate = cardEffects?.undeadHealthRate && cardEffects.undeadHealthRate > 0
-      ? Math.max(0, Math.min(1, cardEffects.undeadHealthRate))
-      : plague.healthRate;
+    const healthRate = plague.healthRate;
     const ownerId = attacker.ownerId;
     const boardSide = this.getBoardSideForDie(defeated);
     const footprint = this.getFootprintForDefinition(base);
@@ -9755,6 +10000,7 @@ export class ArenaScene extends Phaser.Scene {
     this.instanceDefinitionOverrides.set(instanceId, definition);
     this.instanceClassLevels.set(instanceId, classLevel);
     this.summonedByInstance.set(instanceId, attacker.instanceId);
+    this.recordCombanitySummon(instanceId, ownerId);
     if (spawnBoardSide === ownerId) this.infiltratedBoardSideByInstance.delete(instanceId);
     else this.infiltratedBoardSideByInstance.set(instanceId, spawnBoardSide);
     if (ownerId === 'player') this.dicePips.set(instanceId, pips);
@@ -9778,12 +10024,13 @@ export class ArenaScene extends Phaser.Scene {
     const healResult = this.healDie(liveTarget.instanceId, amount, liveSource);
     if (healResult.healed <= 0) return;
     this.animateSkillEffect('heal', liveSource, liveTarget);
-    const healAction = formatCombatHealingActionLabel(
+    this.addCombatActionDetail(formatHealingActionDetail(
       skillType,
       this.getCombatDieName(liveTarget),
-      liveTarget.instanceId === liveSource.instanceId
-    );
-    this.addCombatActionDetail(`${healAction} for ${formatCombatAmount(healResult.healed, healResult.critical, 'health')}!`);
+      liveTarget.instanceId === liveSource.instanceId,
+      healResult.healed,
+      healResult.critical
+    ));
   }
 
   private applySummonResult(
@@ -9873,6 +10120,7 @@ export class ArenaScene extends Phaser.Scene {
       this.instanceClassLevels.set(instanceId, safeClassLevel);
       this.instanceDefinitionOverrides.set(instanceId, classDefinition);
       if (options.parent) this.summonedByInstance.set(instanceId, options.parent.instanceId);
+      this.recordCombanitySummon(instanceId, ownerId);
       this.markFootprint(position.row, position.col, footprint, usedCells);
       return minion;
     } catch (error) {
@@ -9978,6 +10226,7 @@ export class ArenaScene extends Phaser.Scene {
     this.handDice.forEach((container) => container.destroy());
     this.handDice.clear();
     this.infiltratedBoardSideByInstance.clear();
+    this.infiltrationFirstHitAppliedByInstance.clear();
     this.gridDropZones.forEach((zone) => zone.setVisible(true));
     this.renderDice();
     this.renderEnemyDice();
@@ -10072,6 +10321,30 @@ export class ArenaScene extends Phaser.Scene {
     AnimationManager.animateElementalSkill(this, targetCenter.x, targetCenter.y, kind, { animated: false }, pacing);
   }
 
+  private animateAreaSkillEffect(kind: 'splash' | 'heatwave', attacker: DiceInstanceState, target: DiceInstanceState) {
+    this.animateSkillEffect(kind === 'splash' ? 'fire' : 'heatwave', attacker, target);
+  }
+
+  private isLiveDie(die: DiceInstanceState): boolean {
+    const current = this.gameState.dice.find((candidate) => candidate.instanceId === die.instanceId);
+    return Boolean(current && current.zone === 'board' && !current.isDestroyed);
+  }
+
+  private animateChainLink(chainSource: DiceInstanceState, chainVictim: DiceInstanceState) {
+    const sourceCenter = this.getTileCenter(chainSource);
+    const chainTargetCenter = this.getTileCenter(chainVictim);
+    if (!sourceCenter || !chainTargetCenter) return;
+    AnimationManager.animateElectricChain(
+      this,
+      sourceCenter.x,
+      sourceCenter.y,
+      chainTargetCenter.x,
+      chainTargetCenter.y,
+      220,
+      this.getCombatPacingMultiplier()
+    );
+  }
+
   private pickRandomGridTile(): { row: number; col: number } {
     return { row: Phaser.Math.Between(0, GRID_SIZE - 1), col: Phaser.Math.Between(0, GRID_SIZE - 1) };
   }
@@ -10095,16 +10368,6 @@ export class ArenaScene extends Phaser.Scene {
     const cells = this.getFootprintCells(picked);
     const cell = cells[Phaser.Math.Between(0, cells.length - 1)];
     return cell ? { ...cell, boardSide: this.getBoardSideForDie(picked) } : null;
-  }
-
-  private getPlusPatternTiles(origin: { row: number; col: number }): Array<{ row: number; col: number }> {
-    return [
-      origin,
-      { row: origin.row - 1, col: origin.col },
-      { row: origin.row + 1, col: origin.col },
-      { row: origin.row, col: origin.col - 1 },
-      { row: origin.row, col: origin.col + 1 }
-    ].filter((tile) => tile.row >= 0 && tile.row < GRID_SIZE && tile.col >= 0 && tile.col < GRID_SIZE);
   }
 
   private animateMeteorImpact(boardSide: 'player' | 'enemy', tile: { row: number; col: number }) {
@@ -10444,7 +10707,7 @@ export class ArenaScene extends Phaser.Scene {
       }).setOrigin(0, 1));
       return;
     }
-    if (this.activeRandomModifier === 'DiceCard') {
+    if (isDiceCardGamemode(this.activeRandomModifier)) {
       const playerCardKeys = [...this.activeDiceCardKeysByOwner.player];
       const enemyCardKeys = [...this.activeDiceCardKeysByOwner.enemy];
       renderSide(playerCardKeys, false);
@@ -10639,6 +10902,7 @@ export class ArenaScene extends Phaser.Scene {
     );
     const typeIds = pickDungeonEnemyTypeIds({
       eventKey: this.dungeonEventKey,
+      sessionSeed: this.dungeonSessionSeed || undefined,
       wave: this.dungeonWave,
       count,
       poolTypeIds: pool.map((definition) => definition.typeId),
@@ -10693,7 +10957,7 @@ export class ArenaScene extends Phaser.Scene {
   }
 	
   private async applyOnKillSkillEffects(attacker: DiceInstanceState, _defeated: DiceInstanceState, context?: { judgmentHammerDepth?: number }) {
-    const definition = this.getDefinitionForInstance(attacker);
+    const definition = this.getConditionedDefinitionForInstance(attacker);
     if (!definition) return;
     const meta = getRuntimeSkillMeta(definition);
     const classLevel = this.instanceClassLevels.get(attacker.instanceId) ?? 1;
@@ -10801,7 +11065,7 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private selectAllyAttackRecipient(source: DiceInstanceState, state: MatchBattleState, _bonus: number, skillTargeting?: DiceTargetingMode, radius?: number): DiceInstanceState | undefined {
-    const definition = this.getDefinitionForInstance(source);
+    const definition = this.getConditionedDefinitionForInstance(source);
     const meta = definition ? getRuntimeSkillMeta(definition) : undefined;
     const mode = skillTargeting ?? meta?.grantAttacksTargeting ?? meta?.skillTargeting ?? 'Random';
     const candidates = state.dice
@@ -10812,7 +11076,7 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private selectFoeAttackRecipient(source: DiceInstanceState, state: MatchBattleState, skillTargeting?: DiceTargetingMode): DiceInstanceState | undefined {
-    const definition = this.getDefinitionForInstance(source);
+    const definition = this.getConditionedDefinitionForInstance(source);
     const meta = definition ? getRuntimeSkillMeta(definition) : undefined;
     const mode = skillTargeting ?? meta?.grantAttacksToFoeTargeting ?? meta?.skillTargeting ?? 'Random';
     const targetOwner = source.ownerId === 'player' ? 'enemy' : 'player';
@@ -10836,7 +11100,7 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private async applyOnDeathSkillEffects(defeated: DiceInstanceState, _attacker: DiceInstanceState) {
-    const definition = this.getDefinitionForInstance(defeated);
+    const definition = this.getConditionedDefinitionForInstance(defeated);
     if (!definition) return;
     const meta = getRuntimeSkillMeta(definition);
     const classLevel = this.instanceClassLevels.get(defeated.instanceId) ?? 1;
@@ -10950,7 +11214,7 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private async executeTranscendenceBeam(attacker: DiceInstanceState, target: DiceInstanceState, pattern: TranscendenceBeamPattern): Promise<{ damage: number; targetDestroyed: boolean }> {
-    const definition = this.getDefinitionForInstance(attacker);
+    const definition = this.getConditionedDefinitionForInstance(attacker);
     if (!definition || !attacker.gridPosition || !target.gridPosition) {
       return { damage: 0, targetDestroyed: false };
     }
@@ -11001,7 +11265,7 @@ export class ArenaScene extends Phaser.Scene {
 
 
   private findTranscendenceBeamTarget(attacker: DiceInstanceState, preferredTarget?: DiceInstanceState): TranscendenceBeamLine | undefined {
-    const definition = this.getDefinitionForInstance(attacker);
+    const definition = this.getConditionedDefinitionForInstance(attacker);
     const baseDefinition = this.getBaseDefinitionForInstance(attacker) ?? definition;
     if (!definition || !baseDefinition) return undefined;
     const triggerMeta = getRuntimeSkillMeta(baseDefinition);
@@ -11859,6 +12123,8 @@ export class ArenaScene extends Phaser.Scene {
     const completed = transition.completed;
     let rewardText = '';
     if (transition.persistWave !== null) {
+      // Legacy runs adopt a session seed only when they leave the already-saved wave.
+      this.dungeonSessionSeed = ensureDungeonSessionSeed(this.dungeonSessionSeed, () => this.createDungeonSessionSeed());
       if (this.persistDungeonRun(transition.persistWave)) {
         rewardText = this.grantDungeonRewardForWave(transition.rewardWave);
       }

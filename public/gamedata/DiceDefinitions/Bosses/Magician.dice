@@ -10,7 +10,7 @@
     {
       "type": "CombatStart",
       "title": "Mana Manipulator",
-      "description": "Steals {manaSteal} mana from all enemy charging actives.",
+      "description": "Steals {manaSteal} mana from enemy charging actives, split across their slots.",
       "classBenefits": {
         "manaSteal": [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2]
       },

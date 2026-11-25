@@ -182,7 +182,11 @@ export class DevScene extends Phaser.Scene {
   private toggleDungeonEvent() {
     const current = getDungeonDevState(this);
     const forceEventActive = !current.forceEventActive;
-    setDungeonDevState(this, { forceEventActive });
+    const realCycle = getDungeonEventWindowForScene(this).cycle;
+    setDungeonDevState(this, {
+      forceEventActive,
+      ...(forceEventActive ? { cycle: realCycle } : {})
+    });
     AlertManager.toast(this, {
       type: 'success',
       message: forceEventActive ? 'Dungeon event forced active until restored.' : 'Dungeon event restored to its normal schedule.'
@@ -192,12 +196,13 @@ export class DevScene extends Phaser.Scene {
 
   private refreshDungeonCycle() {
     const current = getDungeonDevState(this);
-    const cycle = current.cycle + 1;
-    setDungeonDevState(this, { forceEventActive: true, cycle });
     const event = getDungeonEventWindowForScene(this);
+    const cycle = (current.forceEventActive ? current.cycle : event.cycle) + 1;
+    setDungeonDevState(this, { forceEventActive: true, cycle });
+    const refreshed = getDungeonEventWindowForScene(this);
     AlertManager.toast(this, {
       type: 'success',
-      message: `Dungeon cycle ${cycle} — ${getDungeonModifier(event.eventKey)} modifier and refreshed rewards.`
+      message: `Dungeon cycle ${cycle} (${refreshed.eventKey}) — ${getDungeonModifier(refreshed.eventKey)} modifier and refreshed rewards.`
     });
     this.refresh();
   }
@@ -394,11 +399,12 @@ export class DevScene extends Phaser.Scene {
     const eventKey = event.eventKey || new Date(event.nextStartsAt).toISOString().slice(0, 10);
     const dungeonProgress = getDungeonProgress(this);
     const dungeonRun = getDungeonRun(this);
+    const cycle = dev.forceEventActive ? dev.cycle : event.cycle;
     const eventState = dev.forceEventActive
-      ? `FORCED DEV EVENT • CYCLE ${dev.cycle}`
+      ? `FORCED DEV EVENT • CYCLE ${cycle}`
       : event.active
-        ? `${event.label} EVENT LIVE • CYCLE ${dev.cycle}`
-        : `EVENT CLOSED • NEXT ${new Date(event.nextStartsAt).toISOString().slice(5, 10)} • CYCLE ${dev.cycle}`;
+        ? `${event.label} EVENT LIVE • CYCLE ${cycle}`
+        : `EVENT CLOSED • NEXT ${new Date(event.nextStartsAt).toISOString().slice(5, 10)} • CYCLE ${cycle}`;
     const ticketState = `TICKETS ${dungeonProgress.ticketsRemaining}/${DUNGEON_DAILY_TICKETS}${dungeonProgress.ticketsRemaining > DUNGEON_DAILY_TICKETS ? ' OVER CAP' : ''}${dungeonRun ? ` • RUN WAVE ${dungeonRun.wave}` : ''}`;
     this.dungeonStatusText.setText(`${eventState} • ${getDungeonModifier(eventKey).toUpperCase()}\n${ticketState} • DUNGEON CARDS ${dev.dungeonCardsEnabled ? 'ON' : 'OFF'}`);
     this.dungeonToggleButton.setText(dev.forceEventActive ? 'RESTORE NORMAL' : 'PERMANENTIZE');

@@ -19,7 +19,14 @@ import {
   getDiceCardMagnitude,
   rollDiceCards
 } from '../dist/combat/dice-cards.js';
+import { CLASSIC_GAMEMODE, isClassicGamemode } from '../dist/combat/gamemodes/Classic.js';
+import { COMBANITY_GAMEMODE } from '../dist/combat/gamemodes/Combanity.js';
+import { DICECARD_GAMEMODE, isDiceCardGamemode } from '../dist/combat/gamemodes/DiceCard.js';
+import { DUALITY_GAMEMODE, isDualityGamemode } from '../dist/combat/gamemodes/Duality.js';
+import { NECROMANCY_GAMEMODE, isNecromancyGamemode } from '../dist/combat/gamemodes/Necromancy.js';
 import { createCombatSetup, resolveCombat, rollPips } from '../dist/combat/engine.js';
+import { TOPICS, encodeJson } from '../dist/protocol.js';
+import { PVP_RANDOM_MODIFIERS } from '../dist/pvp-rules.js';
 
 const loadout = ['Fire', 'Ice', 'Poison', 'Electric', 'Wind'].map((typeId) => ({
   typeId,
@@ -66,6 +73,87 @@ function makeRoom() {
   room.configure(roomOptions);
   return room;
 }
+
+function actorData(playerId, playerName = 'Player') {
+  return { playerId, playerName, ticketId: `ticket-${playerId}` };
+}
+
+function makeCapturedRoom() {
+  const sent = [];
+  const logger = { info() {}, debug() {}, warning() {}, error() {} };
+  const manager = { logging: { getLogger: () => logger } };
+  const transport = {
+    send(actorId, topic, payload) {
+      sent.push({ actorId, topic, payload: JSON.parse(new TextDecoder().decode(payload)) });
+    },
+    kick() {}
+  };
+  const room = new ArenaRoom('arena', manager, transport);
+  room.configure({ ...roomOptions, maxActorsPerAddress: 8 });
+  return { room, sent };
+}
+
+function diceCardJoinRequest() {
+  return encodeJson({
+    mode: 'matchmaking',
+    ruleset: 'classic',
+    rules: {
+      useLevelling: false,
+      turnLimit: 10,
+      randomMode: true,
+      randomizeLoadout: false
+    },
+    loadout
+  });
+}
+
+function queuePlayers(room, request, first = 'player-1', second = 'player-2') {
+  room.handleJoin('actor-1', actorData(first, 'One'));
+  room.handleMessage('actor-1', TOPICS.matchmakingJoin, request);
+  room.handleJoin('actor-2', actorData(second, 'Two'));
+  room.handleMessage('actor-2', TOPICS.matchmakingJoin, request);
+  return room.sessions.get(first).matchId;
+}
+
+function submitBoard(room, actorId, playerId, requestId, diceCardKey) {
+  const session = room.sessions.get(playerId);
+  const match = room.matches.get(session.matchId);
+  const selfIndex = match.players.findIndex((player) => player.playerId === playerId);
+  const owner = selfIndex === 0 ? 'player' : 'enemy';
+  const dice = match.setup.state.dice.filter((die) => die.ownerId === owner && !die.isDestroyed);
+  const payload = {
+    turn: match.setup.state.turn,
+    requestId,
+    ...(diceCardKey ? { diceCardKey } : {}),
+    dice: dice.map((die, index) => ({
+      ownerId: 'player',
+      instanceId: die.instanceId,
+      typeId: die.typeId,
+      gridPosition: { row: index, col: 4 }
+    }))
+  };
+  room.handleMessage(actorId, TOPICS.turnSync, encodeJson(payload));
+  return payload;
+}
+
+function latestTurn(sent, actorId) {
+  return [...sent].reverse().find((entry) => entry.actorId === actorId && entry.topic === TOPICS.turnState)?.payload;
+}
+
+test('server gamemode identity helpers are exact', () => {
+  assert.equal(CLASSIC_GAMEMODE, 'Classic');
+  assert.equal(DUALITY_GAMEMODE, 'Duality');
+  assert.equal(NECROMANCY_GAMEMODE, 'Necromancy');
+  assert.equal(DICECARD_GAMEMODE, 'DiceCard');
+  assert.equal(isClassicGamemode(CLASSIC_GAMEMODE), true);
+  assert.equal(isDualityGamemode(DUALITY_GAMEMODE), true);
+  assert.equal(isNecromancyGamemode(NECROMANCY_GAMEMODE), true);
+  assert.equal(isDiceCardGamemode(DICECARD_GAMEMODE), true);
+  assert.equal(isClassicGamemode(COMBANITY_GAMEMODE), false);
+  assert.equal(isDualityGamemode(null), false);
+  assert.equal(isNecromancyGamemode(undefined), false);
+  assert.equal(isDiceCardGamemode('Classic'), false);
+});
 
 test('Dice Card values and offer turns match the PvE rules', () => {
   assert.deepEqual(DICE_CARD_OFFER_TURNS, [2, 4, 6, 8, 10]);
@@ -269,4 +357,56 @@ test('PvP draft generation and picks use the authoritative card state', () => {
   assert.equal(match.setup.state.diceCards.player[0].key, selected.key);
   assert.ok(match.record.some((line) => line.includes('picked')));
   room.handleDestroy();
+});
+
+test('PvP Dice Card draft runs end-to-end through matchmaking and turn sync', () => {
+  const originalModifiers = [...PVP_RANDOM_MODIFIERS];
+  PVP_RANDOM_MODIFIERS.splice(0, PVP_RANDOM_MODIFIERS.length, DICECARD_GAMEMODE);
+  const { room, sent } = makeCapturedRoom();
+
+  try {
+    const matchId = queuePlayers(room, diceCardJoinRequest());
+    assert.ok(matchId);
+    const match = room.matches.get(matchId);
+    assert.ok(match);
+    assert.equal(match.rules.randomMode, true);
+    assert.equal(match.rules.randomModifier, DICECARD_GAMEMODE);
+
+    submitBoard(room, 'actor-1', 'player-1', 'request-turn-1-one');
+    submitBoard(room, 'actor-2', 'player-2', 'request-turn-1-two');
+
+    const firstDraft = latestTurn(sent, 'actor-1');
+    const secondDraft = latestTurn(sent, 'actor-2');
+    assert.equal(firstDraft.status, 'resolved');
+    assert.equal(firstDraft.turn, 2);
+    assert.equal(firstDraft.diceCardPicksUsed, 0);
+    assert.equal(firstDraft.diceCardOffer.length, 3);
+    assert.equal(secondDraft.diceCardOffer.length, 3);
+
+    const playerCard = firstDraft.diceCardOffer[0];
+    const enemyCard = secondDraft.diceCardOffer[2];
+    assert.ok(playerCard);
+    assert.ok(enemyCard);
+
+    submitBoard(room, 'actor-1', 'player-1', 'request-turn-2-one', playerCard.key);
+    assert.equal(match.diceCardPicks.player, playerCard.key);
+    assert.equal(match.diceCardPicksUsed, 0);
+
+    submitBoard(room, 'actor-2', 'player-2', 'request-turn-2-two', enemyCard.key);
+    assert.equal(match.diceCardPicksUsed, 1);
+    assert.equal(match.diceCardOffer, null);
+    assert.deepEqual(match.diceCardPicks, {});
+    assert.deepEqual(match.setup.state.diceCards.player.map((card) => card.key), [playerCard.key]);
+    assert.deepEqual(match.setup.state.diceCards.enemy.map((card) => card.key), [enemyCard.key]);
+
+    const nextTurn = latestTurn(sent, 'actor-1');
+    assert.equal(nextTurn.status, 'resolved');
+    assert.equal(nextTurn.phase, 'placement');
+    assert.equal(nextTurn.turn, 3);
+    assert.equal(nextTurn.diceCardPicksUsed, 1);
+    assert.equal(nextTurn.diceCardOffer, undefined);
+  } finally {
+    room.handleDestroy();
+    PVP_RANDOM_MODIFIERS.splice(0, PVP_RANDOM_MODIFIERS.length, ...originalModifiers);
+  }
 });

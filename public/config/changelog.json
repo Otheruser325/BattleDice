@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "v0.9.2-beta",
+      "date": "2026-11-25",
+      "notes": [
+	    "Gameplay changes: --mana behaviour reworked: multi-active slots now respect the total mana steal and gain from certain abilities (e.g. Battery's Quick Charge), so all slots can't instantly fill up fast by spliting the gain towards slots that need it the most round-robin ---mana also charges up for a die and splits the gain towards other slots that aren't full when it has nothing to do while holding onto attacks in that turn frame --Combanity should no longer count summoned dice as part of the roll (unless one of the loadout dice were defeated to be eligible for this, granting the earliest summon the ability to combo)",
+        "Dungeon changes: --defeating a boss/mini-boss now grants a free card draw, rewarding those who have been courageous --reduced the number of kills needed to draw a card from 5 to 4 --added seven new exclusive cards for Fire, Assassin, Crack, Reverse, Solitude and Solar --weekday events now resort to default without Random Mode modifiers; weekends still use them as they're cool and flashy",
+        "Bug fixes: --fixed incorrect critical labelling colour for healers --resolved a predictability pattern in dungeons resulting in every run not being as unique as before --Gamble Die's unique orbital cards should correctly spread out between targets while using its active skill --resolved edge cases related to adjacency checks --resolved an issue that prevented Armor Die's shield effect from scaling with damage buffs --Updated Broken Growth's skill description so it should correctly resemble a 60% growth success rate, not 60% for both success/fail --Solar Die's SFX playback should only trigger whenever the splash is initiated --performance improvements regarding animation triggers and combat behaviour --minor UI fixes"
+      ]
+    },
+    {
       "version": "v0.9.1-beta",
       "date": "2026-11-14",
       "notes": [

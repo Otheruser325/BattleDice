@@ -1,5 +1,10 @@
 import { randomInt } from 'node:crypto';
 import { diceCatalog } from './combat/catalog.js';
+import { CLASSIC_GAMEMODE } from './combat/gamemodes/Classic.js';
+import { COMBANITY_GAMEMODE } from './combat/gamemodes/Combanity.js';
+import { DICECARD_GAMEMODE } from './combat/gamemodes/DiceCard.js';
+import { DUALITY_GAMEMODE } from './combat/gamemodes/Duality.js';
+import { NECROMANCY_GAMEMODE } from './combat/gamemodes/Necromancy.js';
 import type { LoadoutEntry, MatchRules, RandomModeModifier } from './combat/types.js';
 
 /**
@@ -9,11 +14,11 @@ import type { LoadoutEntry, MatchRules, RandomModeModifier } from './combat/type
  */
 export const PVP_CLASS_LEVEL = 1;
 export const PVP_RANDOM_MODIFIERS: readonly RandomModeModifier[] = [
-  'Classic',
-  'Combanity',
-  'Duality',
-  'Necromancy',
-  'DiceCard'
+  CLASSIC_GAMEMODE,
+  COMBANITY_GAMEMODE,
+  DUALITY_GAMEMODE,
+  NECROMANCY_GAMEMODE,
+  DICECARD_GAMEMODE
 ];
 
 export function isPvPTypeIdAllowed(typeId: string): boolean {
@@ -40,7 +45,7 @@ export function normalizePvpRules(rules: MatchRules): MatchRules {
 }
 
 export function pickPvpRandomModifier(): RandomModeModifier {
-  return PVP_RANDOM_MODIFIERS[randomInt(PVP_RANDOM_MODIFIERS.length)] ?? 'Classic';
+  return PVP_RANDOM_MODIFIERS[randomInt(PVP_RANDOM_MODIFIERS.length)] ?? CLASSIC_GAMEMODE;
 }
 
 export function createRandomPvpLoadout(useLevelling: boolean): LoadoutEntry[] {

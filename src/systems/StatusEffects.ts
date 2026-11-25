@@ -47,6 +47,12 @@ export interface SlowStatus {
   stacks?: SlowStack[];
 }
 
+export interface FractureStatus {
+  rate: number;
+  turns: number;
+  stacks: number;
+}
+
 export interface StatusPoisonSummary {
   damage: number;
   turns: number;
@@ -166,7 +172,7 @@ export class StatusEffectStore {
   readonly ignitionByInstance = new Map<string, { stacks: IgnitionStack[] }>();
   readonly slowByInstance = new Map<string, SlowStatus>();
   readonly timeStatusByInstance = new Map<string, TimeStatusStack[]>();
-  readonly fractureByInstance = new Map<string, { rate: number; turns: number }>();
+  readonly fractureByInstance = new Map<string, FractureStatus>();
   readonly stunByInstance = new Map<string, number>();
   readonly hibernationByInstance = new Map<string, number>();
   readonly disorientationByInstance = new Map<string, number>();
@@ -252,7 +258,10 @@ export class StatusEffectStore {
     const time = statuses.time?.filter((status) => status.turns > 0).map((status) => ({ ...status })) ?? [];
     if (time.length > 0) this.timeStatusByInstance.set(instanceId, time);
     if (statuses.fracture && statuses.fracture.turns > 0) {
-      this.fractureByInstance.set(instanceId, { ...statuses.fracture });
+      this.fractureByInstance.set(instanceId, {
+        ...statuses.fracture,
+        stacks: Math.max(1, Math.floor(statuses.fracture.stacks ?? 1))
+      });
     }
     if (statuses.stun && statuses.stun > 0) this.stunByInstance.set(instanceId, statuses.stun);
     if (statuses.hibernation && statuses.hibernation > 0) this.hibernationByInstance.set(instanceId, statuses.hibernation);
@@ -327,7 +336,15 @@ export class StatusEffectStore {
         hooks.animate('ice', application.source, target);
         applied = true;
       } else if (application.effect === 'fracture' && application.rate !== undefined) {
-        this.fractureByInstance.set(target.instanceId, { rate: application.rate, turns: duration });
+        const current = this.fractureByInstance.get(target.instanceId);
+        const currentStacks = current && current.turns > 0 ? Math.max(1, current.stacks) : 0;
+        const maxStacks = Math.max(1, Math.floor(application.maxStacks ?? 1));
+        const nextStacks = Math.min(maxStacks, currentStacks + 1);
+        const previousRate = currentStacks > 0 ? current?.rate ?? 0 : 0;
+        const nextRate = currentStacks >= maxStacks
+          ? Math.max(previousRate, application.rate)
+          : previousRate + application.rate;
+        this.fractureByInstance.set(target.instanceId, { rate: nextRate, turns: duration, stacks: nextStacks });
         hooks.animate('fracture', application.source, target);
         applied = true;
       } else if (application.effect === 'stun') {
@@ -506,7 +523,7 @@ export class StatusEffectStore {
     if (effect === 'poison') return this.getPoisonSummary(instanceId)?.stacks ?? 0;
     if (effect === 'ignition') return this.getIgnitionSummary(instanceId)?.stacks ?? 0;
     if (effect === 'slow') return this.getSlowSummary(instanceId)?.stacks ?? 0;
-    if (effect === 'fracture') return this.fractureByInstance.has(instanceId) ? 1 : 0;
+    if (effect === 'fracture') return this.fractureByInstance.get(instanceId)?.stacks ?? 0;
     if (effect === 'taunt') return this.tauntByInstance.has(instanceId) ? 1 : 0;
     if (effect === 'stun') return (this.stunByInstance.get(instanceId) ?? 0) > 0 ? 1 : 0;
     if (effect === 'hibernation') return (this.hibernationByInstance.get(instanceId) ?? 0) > 0 ? 1 : 0;
@@ -560,7 +577,10 @@ export class StatusEffectStore {
       statusLines.push(`${label}${active.length > 1 ? ` x${active.length}` : ''} (${turns} turn${turns === 1 ? '' : 's'})`);
     });
     const fracture = this.fractureByInstance.get(instanceId);
-    if (fracture) statusLines.push(`Fracture +${formatPercent(fracture.rate)} damage taken (${fracture.turns} turns)`);
+    if (fracture) {
+      const stackText = fracture.stacks > 1 ? ` x${fracture.stacks}` : '';
+      statusLines.push(`Fracture${stackText} +${formatPercent(fracture.rate)} damage taken (${fracture.turns} turns)`);
+    }
     if (this.tauntByInstance.has(instanceId)) statusLines.push('Taunt');
     const disorientationTurns = this.disorientationByInstance.get(instanceId);
     if (disorientationTurns !== undefined) {
@@ -638,7 +658,7 @@ export class StatusEffectStore {
     return this.fractureByInstance.has(instanceId);
   }
 
-  getFracture(instanceId: string): { rate: number; turns: number } | undefined {
+  getFracture(instanceId: string): FractureStatus | undefined {
     return this.fractureByInstance.get(instanceId);
   }
 

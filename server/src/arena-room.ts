@@ -23,6 +23,7 @@ import {
   rollDiceCards,
   type DiceCard
 } from './combat/dice-cards.js';
+import { isDiceCardGamemode } from './combat/gamemodes/DiceCard.js';
 import type { CombatEvent, LoadoutEntry, MatchRules, OwnerId } from './combat/types.js';
 import {
   ARENA_ROOM_ID,
@@ -864,7 +865,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
   }
 
   private maybeOfferDiceCards(match: Match): void {
-    if (!match.rules.randomMode || match.rules.randomModifier !== 'DiceCard') return;
+    if (!match.rules.randomMode || !isDiceCardGamemode(match.rules.randomModifier)) return;
     if (!canOfferDiceCards(match.setup.state.turn, match.diceCardPicksUsed)) return;
     const rng = () => randomInt(0, 1_000_000) / 1_000_000;
     const rarity = getDiceCardRarityRoll(rng);

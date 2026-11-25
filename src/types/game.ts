@@ -40,6 +40,7 @@ export interface DiceSkillModifier extends DiceStatusEffectDurationProperties {
   splashDamageRatesByPip?: Record<string, number>;
   hasSplash?: boolean;
   hasHeatwave?: boolean;
+  heatwaveRadius?: number;
   heatwaveDamage?: number;
   heatwaveDamageRate?: number;
   heatwaveDamageRatesByPip?: Record<string, number>;
@@ -52,6 +53,7 @@ export interface DiceSkillModifier extends DiceStatusEffectDurationProperties {
   poisonDamage?: number;
   poisonDamageRate?: number;
   poisonDamageRatesByPip?: Record<string, number>;
+  ignitionRate?: number;
   skillDamage?: number;
   skillDamageRate?: number;
   skillDamageRatesByPip?: Record<string, number>;
@@ -141,6 +143,7 @@ export interface DiceSkillModifier extends DiceStatusEffectDurationProperties {
   teleportSkillFireIndex?: number;
   isInfiltrator?: boolean;
   strikeFirst?: boolean;
+  infiltrationFirstHitStatus?: DiceStatusEffect;
   numAttacksBoosted?: number;
   numAttacksDamageMult?: number;
   manaGain?: number;
@@ -207,6 +210,7 @@ export interface DiceSkillDefinition {
   classBenefits?: DiceSkillClassBenefits;
   descriptionLocked?: boolean;
   disableSkill?: boolean;
+  adjacencyBlocked?: boolean;
 }
 
 export interface DiceTalentModifier extends DiceSkillModifier {

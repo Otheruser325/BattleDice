@@ -107,6 +107,84 @@ export function getBoardSideCombatDistance(
   return best;
 }
 
+export interface ConnectedBoardTile {
+  boardSide: DiceOwnerId;
+  row: number;
+  col: number;
+}
+
+export interface ConnectedBoardOffset {
+  rowOffset: number;
+  colOffset: number;
+  distance: number;
+}
+
+export function getConnectedBoardColumn(boardSide: DiceOwnerId, col: number): number {
+  return (boardSide === 'enemy' ? ARENA_GRID_SIZE : 0) + col;
+}
+
+export function getConnectedBoardTile(row: number, connectedColumn: number): ConnectedBoardTile | undefined {
+  if (row < 0 || row >= ARENA_GRID_SIZE || connectedColumn < 0 || connectedColumn >= ARENA_GRID_SIZE * 2) return undefined;
+  const boardSide: DiceOwnerId = connectedColumn < ARENA_GRID_SIZE ? 'player' : 'enemy';
+  return {
+    boardSide,
+    row,
+    col: connectedColumn - (boardSide === 'enemy' ? ARENA_GRID_SIZE : 0)
+  };
+}
+
+export function getConnectedPlusPatternTiles(origin: ConnectedBoardTile): ConnectedBoardTile[] {
+  const originColumn = getConnectedBoardColumn(origin.boardSide, origin.col);
+  return [
+    [origin.row, originColumn],
+    [origin.row - 1, originColumn],
+    [origin.row + 1, originColumn],
+    [origin.row, originColumn - 1],
+    [origin.row, originColumn + 1]
+  ]
+    .map(([row, column]) => getConnectedBoardTile(row!, column))
+    .filter((tile): tile is ConnectedBoardTile => tile !== undefined);
+}
+
+export function getClosestConnectedBoardOffset(
+  first: DiceInstanceState,
+  second: DiceInstanceState,
+  getBoardSide: (die: DiceInstanceState) => DiceOwnerId = getBoardSideForDistance,
+  footprintForDie?: (die: DiceInstanceState) => number
+): ConnectedBoardOffset {
+  if (!first.gridPosition || !second.gridPosition) return { rowOffset: 0, colOffset: 0, distance: Number.POSITIVE_INFINITY };
+  const firstColumnOffset = getConnectedBoardColumn(getBoardSide(first), 0);
+  const secondColumnOffset = getConnectedBoardColumn(getBoardSide(second), 0);
+  const firstFootprint = Math.max(1, Math.floor(footprintForDie?.(first) ?? 1));
+  const secondFootprint = Math.max(1, Math.floor(footprintForDie?.(second) ?? 1));
+  let best: ConnectedBoardOffset = { rowOffset: 0, colOffset: 0, distance: Number.POSITIVE_INFINITY };
+  for (let firstRow = 0; firstRow < firstFootprint; firstRow++) {
+    for (let firstCol = 0; firstCol < firstFootprint; firstCol++) {
+      for (let secondRow = 0; secondRow < secondFootprint; secondRow++) {
+        for (let secondCol = 0; secondCol < secondFootprint; secondCol++) {
+          const rowOffset = second.gridPosition.row + secondRow - (first.gridPosition.row + firstRow);
+          const colOffset = secondColumnOffset + second.gridPosition.col + secondCol
+            - (firstColumnOffset + first.gridPosition.col + firstCol);
+          const distance = Math.max(Math.abs(rowOffset), Math.abs(colOffset));
+          const betterTieBreak = distance === best.distance
+            && Math.abs(rowOffset) + Math.abs(colOffset) < Math.abs(best.rowOffset) + Math.abs(best.colOffset);
+          if (distance < best.distance || betterTieBreak) best = { rowOffset, colOffset, distance };
+        }
+      }
+    }
+  }
+  return best;
+}
+
+export function getConnectedBoardDistance(
+  first: DiceInstanceState,
+  second: DiceInstanceState,
+  getBoardSide: (die: DiceInstanceState) => DiceOwnerId = getBoardSideForDistance,
+  footprintForDie?: (die: DiceInstanceState) => number
+): number {
+  return getClosestConnectedBoardOffset(first, second, getBoardSide, footprintForDie).distance;
+}
+
 export function getCoveredEnemyColumns(
   attacker: DiceInstanceState,
   range: number,

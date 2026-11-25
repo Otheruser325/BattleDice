@@ -354,6 +354,112 @@ export class AnimationManager {
     scene.tweens.add({ targets: g, alpha: 0, scale: 1.25, duration: scaleAnimationDuration(options.duration ?? 320, speedMultiplier), onComplete: () => g.destroy() });
   }
   
+  static animateCardStrike(
+    scene: Phaser.Scene,
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    color: number,
+    speedMultiplier = 1
+  ) {
+    const card = scene.add.container(fromX, fromY).setDepth(266).setAngle(-18).setScale(0.85);
+    const body = scene.add.graphics();
+    body.fillStyle(0x101c2b, 0.98);
+    body.fillRoundedRect(-8, -12, 16, 24, 3);
+    body.lineStyle(2, color, 0.95);
+    body.strokeRoundedRect(-8, -12, 16, 24, 3);
+    body.fillStyle(color, 0.95);
+    body.fillCircle(0, 0, 2.4);
+    card.add(body);
+
+    scene.tweens.add({
+      targets: card,
+      x: toX,
+      y: toY,
+      angle: 12,
+      scaleX: 1,
+      scaleY: 1,
+      duration: scaleAnimationDuration(180, speedMultiplier),
+      ease: 'Cubic.easeIn',
+      onComplete: () => {
+        card.destroy();
+        const impact = scene.add.graphics().setDepth(267).setScale(0.45);
+        impact.fillStyle(color, 0.2);
+        impact.fillCircle(toX, toY, 17);
+        impact.lineStyle(3, color, 0.95);
+        impact.strokeCircle(toX, toY, 18);
+        impact.lineStyle(1.5, 0xffffff, 0.7);
+        impact.strokeCircle(toX, toY, 10);
+        scene.tweens.add({
+          targets: impact,
+          scale: 1.35,
+          alpha: 0,
+          duration: scaleAnimationDuration(230, speedMultiplier),
+          ease: 'Quad.easeOut',
+          onComplete: () => impact.destroy()
+        });
+      }
+    });
+  }
+
+  static animateElectricChain(scene: Phaser.Scene, fromX: number, fromY: number, toX: number, toY: number, duration = 220, speedMultiplier = 1) {
+    const scaledDuration = scaleAnimationDuration(duration, speedMultiplier);
+    const chain = scene.add.graphics().setDepth(264);
+    const glow = scene.add.graphics().setDepth(263);
+    const progress = { value: 0 };
+    const redraw = () => {
+      chain.clear();
+      glow.clear();
+      const endX = Phaser.Math.Linear(fromX, toX, progress.value);
+      const endY = Phaser.Math.Linear(fromY, toY, progress.value);
+      const distance = Phaser.Math.Distance.Between(fromX, fromY, endX, endY);
+      const angle = Math.atan2(toY - fromY, toX - fromX);
+      const normalX = -Math.sin(angle);
+      const normalY = Math.cos(angle);
+      const segments = Math.max(2, Math.ceil(distance / 18));
+      const points = [{ x: fromX, y: fromY }];
+      for (let i = 1; i < segments; i += 1) {
+        const fraction = i / segments;
+        const jitter = (i % 2 === 0 ? 5 : -5) * Math.min(1, progress.value * 2);
+        points.push({
+          x: Phaser.Math.Linear(fromX, endX, fraction) + normalX * jitter,
+          y: Phaser.Math.Linear(fromY, endY, fraction) + normalY * jitter
+        });
+      }
+      points.push({ x: endX, y: endY });
+      glow.lineStyle(10, 0xffd83d, 0.22);
+      glow.beginPath();
+      glow.moveTo(points[0].x, points[0].y);
+      points.slice(1).forEach((point) => glow.lineTo(point.x, point.y));
+      glow.strokePath();
+      chain.lineStyle(3, 0xfff176, 0.98);
+      chain.beginPath();
+      chain.moveTo(points[0].x, points[0].y);
+      points.slice(1).forEach((point) => chain.lineTo(point.x, point.y));
+      chain.strokePath();
+    };
+    redraw();
+    scene.tweens.add({
+        targets: progress,
+        value: 1,
+        duration: scaledDuration,
+        ease: 'Cubic.easeOut',
+        onUpdate: redraw,
+        onComplete: () => {
+          scene.tweens.add({
+            targets: [chain, glow],
+            alpha: 0,
+            duration: scaleAnimationDuration(100, speedMultiplier),
+            onComplete: () => {
+              chain.destroy();
+              glow.destroy();
+            }
+          });
+        }
+      });
+  }
+
   static animateDrizzleRain(scene: Phaser.Scene, x: number, y: number, tint = 0x6fb7ff, speedMultiplier = 1) {
     const rain = scene.add.graphics().setDepth(264).setPosition(x, y - 34);
     rain.lineStyle(2, tint, 0.78);
@@ -528,63 +634,6 @@ export class AnimationManager {
       ease: 'Back.easeOut',
       onComplete: () => burst.destroy()
     });
-  }
-
-  static animateElectricChain(scene: Phaser.Scene, fromX: number, fromY: number, toX: number, toY: number, duration = 220, speedMultiplier = 1) {
-    const scaledDuration = scaleAnimationDuration(duration, speedMultiplier);
-    const chain = scene.add.graphics().setDepth(264);
-    const glow = scene.add.graphics().setDepth(263);
-    const progress = { value: 0 };
-    const redraw = () => {
-      chain.clear();
-      glow.clear();
-      const endX = Phaser.Math.Linear(fromX, toX, progress.value);
-      const endY = Phaser.Math.Linear(fromY, toY, progress.value);
-      const distance = Phaser.Math.Distance.Between(fromX, fromY, endX, endY);
-      const angle = Math.atan2(toY - fromY, toX - fromX);
-      const normalX = -Math.sin(angle);
-      const normalY = Math.cos(angle);
-      const segments = Math.max(2, Math.ceil(distance / 18));
-      const points = [{ x: fromX, y: fromY }];
-      for (let i = 1; i < segments; i += 1) {
-        const fraction = i / segments;
-        const jitter = (i % 2 === 0 ? 5 : -5) * Math.min(1, progress.value * 2);
-        points.push({
-          x: Phaser.Math.Linear(fromX, endX, fraction) + normalX * jitter,
-          y: Phaser.Math.Linear(fromY, endY, fraction) + normalY * jitter
-        });
-      }
-      points.push({ x: endX, y: endY });
-      glow.lineStyle(10, 0xffd83d, 0.22);
-      glow.beginPath();
-      glow.moveTo(points[0].x, points[0].y);
-      points.slice(1).forEach((point) => glow.lineTo(point.x, point.y));
-      glow.strokePath();
-      chain.lineStyle(3, 0xfff176, 0.98);
-      chain.beginPath();
-      chain.moveTo(points[0].x, points[0].y);
-      points.slice(1).forEach((point) => chain.lineTo(point.x, point.y));
-      chain.strokePath();
-    };
-    redraw();
-    scene.tweens.add({
-        targets: progress,
-        value: 1,
-        duration: scaledDuration,
-        ease: 'Cubic.easeOut',
-        onUpdate: redraw,
-        onComplete: () => {
-          scene.tweens.add({
-            targets: [chain, glow],
-            alpha: 0,
-            duration: scaleAnimationDuration(100, speedMultiplier),
-            onComplete: () => {
-              chain.destroy();
-              glow.destroy();
-            }
-          });
-        }
-      });
   }
 
   static animateHeatwave(scene: Phaser.Scene, x: number, y: number, speedMultiplier = 1) {
