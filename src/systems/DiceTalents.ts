@@ -1,8 +1,8 @@
 import type Phaser from 'phaser';
 import type { DiceDefinition, DiceRarity, DiceSkillDefinition, DiceSkillModifier, DiceTalentModifier, DiceTypeId } from '../types/game';
-import type { ChestType } from './CasinoComboTypes';
+import type { ChestType } from './casino/CasinoComboTypes';
 import { secureChance, secureRandomInt } from '../utils/RandomManager';
-import { mergeSkillOverlayByIndex, SKILL_SOURCE_SKILLS } from './SkillOverlay';
+import { mergeSkillOverlayByIndex, SKILL_SOURCE_SKILLS } from './combat/skills/SkillOverlay';
 import { applyStatModifiers } from './ClassProgression';
 import {
   DEFAULT_TALENT_CLASS_NEEDED,

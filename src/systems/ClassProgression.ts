@@ -1,5 +1,5 @@
 import type { DiceDefinition, DicePoolDefinition, DiceSkillClassBenefits, DiceSkillDefinition, DiceSkillModifier, DiceTalentDefinition, DiceTransformStats } from '../types/game';
-import { mergeSkillsByIndex } from './SkillOverlay';
+import { mergeSkillsByIndex } from './combat/skills/SkillOverlay';
 import { formatCompact, formatPercent as formatPercentValue } from '../utils/FormatManager';
 
 export function getTransformStats(definition: DiceDefinition, transformIndex = 0): DiceTransformStats | undefined {
@@ -33,7 +33,7 @@ export const MAX_CLASS_LEVEL = 15;
 export const CLASS_UP_STAT_MULTIPLIER = 1.1;
 export const BOSS_CLASS_STAT_MULTIPLIER = 1.2;
 
-const DAMAGE_SCALING_KEYS = [
+export const DAMAGE_SCALING_KEYS = [
   'splashDamage',
   'heatwaveDamage',
   'chainDamage',
@@ -53,84 +53,162 @@ const DAMAGE_SCALING_KEYS = [
 
 const DAMAGE_SCALING_KEY_SET = new Set<string>(DAMAGE_SCALING_KEYS);
 
-const PERCENT_MODIFIER_KEYS = new Set<string>([
-  'reviveChance',
-  'targetMaxHpBonusRate',
-  'targetCurrentHpBonusRate',
-  'lowHpThresholdRate',
-  'lowHpDamageBonusRate',
-  'berserkThresholdRate',
-  'distanceDamageBonusRatePerTile',
-  'bonusDamagePerStatus',
-  'soulBoostPercent',
-  'armorReduction',
-  'avoidAttackChance',
-  'missingHealRate',
-  'revengeThresholdRate',
-  'criticalChanceIncrease',
-  'criticalDamageIncrease',
-  'damageRatePerKill',
-  'growthChance',
-  'scopeChance',
-  'scopeDamageIncreasePerStack',
-  'plaguedDieHealth',
-  'reviveHealth',
-  'reviveAttack',
-  'oddPipSiphonRate',
-  'evenPipSiphonRate',
-  'evenPipDamageRate',
-  'oddPipDamageRate',
-  'splashDamageRate',
-  'heatwaveDamageRate',
-  'chainDamageRate',
-  'poisonDamageRate',
-  'skillDamageRate'
-]);
+type NumericSkillModifierKey = {
+  [K in keyof DiceSkillModifier]-?: NonNullable<DiceSkillModifier[K]> extends number ? K : never;
+}[keyof DiceSkillModifier];
 
-type ClassBenefitPreview = { label: string; suffix?: string; percent?: boolean };
+type ClassBenefitPreviewKey = NumericSkillModifierKey | 'manaNeeded';
+type ClassBenefitPreview = { label: string; suffix?: string; unit?: 'turn'; percent?: boolean; invertPercent?: boolean };
 
-const DAMAGE_PREVIEW_LABELS: Record<string, string> = {
-  splashDamage: 'Splash damage',
-  heatwaveDamage: 'Heatwave damage',
-  chainDamage: 'Chain damage',
-  poisonDamage: 'Poison damage',
-  skillDamage: 'Skill damage',
-  skillHealing: 'Skill healing',
-  meteorDamage: 'Meteor damage',
-  nuclearDamage: 'Nuclear damage',
-  beamDamage: 'Beam damage',
-  pierceBehindDamage: 'Pierce damage',
-  hammerDamage: 'Hammer damage',
-  bossDamage: 'Boss damage',
-  revengeDamage: 'Revenge damage',
-  shield: 'Shield gain',
-};
+const flat = (label: string, suffix?: string): ClassBenefitPreview => ({ label, suffix });
+const percent = (label: string, suffix?: string): ClassBenefitPreview => ({ label, suffix, percent: true });
+const percentDropOff = (label: string): ClassBenefitPreview => ({ label, percent: true, invertPercent: true });
+const turns = (label: string): ClassBenefitPreview => ({ label, unit: 'turn' });
+const multiplier = (label: string): ClassBenefitPreview => ({ label, suffix: '×' });
 
-const CLASS_BENEFIT_PREVIEWS: Record<string, ClassBenefitPreview> = {
-  reviveChance: { label: 'Revive chance', percent: true },
-  distanceDamageBonusRatePerTile: { label: 'Distance damage', suffix: ' / tile', percent: true },
-  bonusDamagePerStatus: { label: 'Status damage', suffix: ' / stack', percent: true },
-  targetMaxHpBonusRate: { label: 'Max HP damage', percent: true },
-  targetCurrentHpBonusRate: { label: 'Current HP damage', percent: true },
-  lowHpDamageBonusRate: { label: 'Low HP damage', percent: true },
-  soulBoostPercent: { label: 'Soul health/damage boost', percent: true },
-  armorReduction: { label: 'Fracture armor reduction', percent: true },
-  berserkThresholdRate: { label: 'Berserk threshold', percent: true },
-  ricochetCount: { label: 'Ricochet count' },
-  numAttacksBoosted: { label: 'Attack count' },
-  allyManaGain: { label: 'Ally mana gain' },
-  manaSteal: { label: 'Mana steal' },
-  statusDuration: { label: 'Status duration', suffix: ' turns' },
-  skillDuration: { label: 'Skill duration', suffix: ' turns' },
-  avoidAttackChance: { label: 'Avoid chance', percent: true },
-  missingHealRate: { label: 'Missing HP heal', percent: true },
-  revengeThresholdRate: { label: 'Revenge threshold', percent: true },
-  revengeHits: { label: 'Revenge hits' },
-  oddPipSiphonRate: { label: 'Odd pip siphon', percent: true },
-  evenPipSiphonRate: { label: 'Even pip siphon', percent: true },
-  evenPipDamageRate: { label: 'Even pip damage', percent: true },
-  oddPipDamageRate: { label: 'Odd pip damage', percent: true }
-};
+const CLASS_BENEFIT_PREVIEWS = {
+  attackDelta: flat('Attack'),
+  healthDelta: flat('Health'),
+  attackMultiplier: multiplier('Attack multiplier'),
+  allyExtraAttacks: flat('Ally attacks'),
+  allyExtraAttacksRadius: flat('Ally attack radius'),
+  foeExtraAttacks: flat('Foe attacks'),
+  grantAttacksToAlly: flat('Granted ally attacks'),
+  grantAttacksToAllyRadius: flat('Granted ally attack radius'),
+  grantAttacksToFoe: flat('Granted foe attacks'),
+  attackCount: flat('Attack count'),
+  attackCountIncrease: flat('Attack count buff'),
+  projectileCount: flat('Projectile count'),
+  projectileCountIncrease: flat('Projectile count buff'),
+  scopeMarkCount: flat('Scope marks'),
+  scopeChance: percent('Scope chance'),
+  scopeDamage: flat('Scope damage'),
+  scopeDamageMult: multiplier('Scope damage multiplier'),
+  scopeDamageIncreasePerStack: percent('Scope damage', ' / stack'),
+  maxScopeStacks: flat('Max scope stacks'),
+  unlockAtClass: flat('Unlock class threshold'),
+  statusDuration: turns('Status duration'),
+  skillDuration: turns('Skill duration'),
+  maxStacks: flat('Max status stacks'),
+  splashDamage: flat('Splash damage'),
+  splashDamageRate: percent('Splash damage rate'),
+  heatwaveRadius: flat('Heatwave radius'),
+  heatwaveDamage: flat('Heatwave damage'),
+  heatwaveDamageRate: percent('Heatwave damage rate'),
+  chainDamage: flat('Chain damage'),
+  chainDamageRate: percent('Chain damage rate'),
+  chainRange: flat('Chain range'),
+  chainTargets: flat('Chain targets'),
+  poisonDamage: flat('Poison damage'),
+  poisonDamageRate: percent('Poison damage'),
+  ignitionRate: percent('Ignition'),
+  skillDamage: flat('Skill damage'),
+  skillDamageRate: percent('Skill damage'),
+  skillHealing: flat('Skill healing'),
+  rapidFireCount: flat('Rapid fire shots'),
+  rapidFireIncrease: flat('Rapid fire shots buff'),
+  meteorDamage: flat('Meteor damage'),
+  meteorPoolDuration: turns('Meteor pool duration'),
+  beamDamage: flat('Beam damage'),
+  pierceBehindRange: flat('Pierce range'),
+  pierceBehindDamage: flat('Pierce damage'),
+  hammerDamage: flat('Hammer damage'),
+  hammerRadius: flat('Hammer radius'),
+  maxSkillRetriggers: flat('Max skill retriggers'),
+  reviveChance: percent('Revive chance'),
+  reviveChanceRate: percent('Revive chance'),
+  maxRevives: flat('Max revives'),
+  reviveHealth: percent('Revive health'),
+  reviveAttack: percent('Revive attack'),
+  targetMaxHpBonusRate: percent('Max HP damage'),
+  targetCurrentHpBonusRate: percent('Current HP damage'),
+  lowHpThresholdRate: percent('Low HP threshold'),
+  lowHpDamageBonusRate: percent('Low HP damage'),
+  berserkThresholdRate: percent('Berserk threshold'),
+  berserkDamageMultiplier: multiplier('Berserk damage multiplier'),
+  pipMatchAllyAttackDelta: flat('Ally pip attack'),
+  pipMatchFoeAttackDelta: flat('Foe pip attack'),
+  distanceDamageBonusPerTile: flat('Distance damage', ' / tile'),
+  distanceDamageBonusRatePerTile: percent('Distance damage', ' / tile'),
+  bonusDamagePerStatus: percent('Status damage', ' / stack'),
+  holySwordChance: percent('Holy Sword chance'),
+  holySwordProportionalAmount: percent('Holy Sword HP damage'),
+  reverseLimit: flat('Reverse limit'),
+  reverseCooldown: turns('Reverse cooldown'),
+  maxSouls: flat('Max souls'),
+  soulBoostPercent: percent('Soul health/damage boost'),
+  transformSoulCount: flat('Transform soul count'),
+  transformPipCount: flat('Transform pip count'),
+  bossDamage: flat('Boss damage'),
+  bossDamageRate: multiplier('Boss damage'),
+  meteorCount: flat('Meteor count'),
+  summonCount: flat('Summon count'),
+  combatStartTurnActivation: turns('Combat-start activation'),
+  combatEndTurnActivation: turns('Combat-end activation'),
+  bubbleCount: flat('Bubble count'),
+  maxBubbleStacks: flat('Max bubble stacks'),
+  bubbleCriticalChanceIncrease: percent('Bubble critical chance'),
+  bubbleCriticalDamageIncrease: percent('Bubble critical damage'),
+  shield: flat('Shield gain'),
+  armorReduction: percent('Fracture armor reduction'),
+  tauntRange: flat('Taunt range'),
+  lockRange: flat('Lock range'),
+  lockDuration: turns('Lock duration'),
+  gridLockDuration: turns('Grid lock duration'),
+  numLocks: flat('Lock targets'),
+  teleportRange: flat('Teleport range'),
+  teleportSkillFireIndex: flat('Teleport fire index'),
+  numAttacksBoosted: flat('Boosted attack count'),
+  numAttacksDamageMult: multiplier('Boosted attack multiplier'),
+  manaGain: flat('Mana gain'),
+  allyManaGain: flat('Ally mana gain'),
+  manaGainRadius: flat('Mana radius'),
+  foeManaGain: flat('Foe mana gain'),
+  manaSteal: flat('Mana steal'),
+  growthDelta: flat('Growth count'),
+  growthChance: percent('Growth chance'),
+  cardOrbitCount: flat('Orbital card count'),
+  cardOrbitDamageRate: percent('Orbital card damage'),
+  plaguedDieHealth: percent('Zombie spawn HP'),
+  plaguedDieAttack: percent('Zombie spawn ATK'),
+  nuclearDamage: flat('Nuclear damage'),
+  nuclearPoolLifespan: turns('Nuclear pool lifespan'),
+  skillRangeThreshold: flat('Range threshold'),
+  ricochetCount: flat('Ricochet count'),
+  ricochetRange: flat('Ricochet range'),
+  ricochetDropOff: percentDropOff('Ricochet drop-off'),
+  criticalChanceIncrease: percent('Critical chance'),
+  criticalDamageIncrease: percent('Critical damage'),
+  damageRatePerKill: percent('Damage per kill'),
+  avoidAttackChance: percent('Avoid chance'),
+  missingHealRate: percent('Missing HP heal'),
+  revengeThresholdRate: percent('Revenge threshold'),
+  revengeHits: flat('Revenge hits'),
+  revengeDamage: flat('Revenge damage'),
+  revengeRange: flat('Revenge range'),
+  oddPipSiphonRate: percent('Odd pip siphon'),
+  evenPipSiphonRate: percent('Even pip siphon'),
+  evenPipDamageRate: percent('Even pip damage'),
+  oddPipDamageRate: percent('Odd pip damage'),
+  slowDuration: turns('Slow duration'),
+  poisonDuration: turns('Poison duration'),
+  fractureDuration: turns('Fracture duration'),
+  tauntDuration: turns('Taunt duration'),
+  stunDuration: turns('Stun duration'),
+  hibernationDuration: turns('Hibernation duration'),
+  berserkDuration: turns('Berserk duration'),
+  accelerationDuration: turns('Acceleration duration'),
+  dilationDuration: turns('Dilation duration'),
+  disorientationDuration: turns('Disorientation duration'),
+  ignitionDuration: turns('Ignition duration'),
+  manaNeeded: flat('Mana cost')
+} satisfies Record<ClassBenefitPreviewKey, ClassBenefitPreview>;
+
+const PERCENT_MODIFIER_KEYS = new Set(
+  Object.entries(CLASS_BENEFIT_PREVIEWS)
+    .filter(([, preview]) => preview.percent)
+    .map(([key]) => key)
+);
 
 const DESCRIPTION_PLACEHOLDER_PATTERN = /\{([^{}]+)\}/g;
 
@@ -250,7 +328,10 @@ function formatModifierValue(key: string, value: unknown, skillDamageMultiplier:
   if (DAMAGE_SCALING_KEY_SET.has(key)) {
     return formatValue(scaleDisplayDamage(value, skillDamageMultiplier) ?? value);
   }
-  if (PERCENT_MODIFIER_KEYS.has(key)) return formatPercent(value);
+  if (PERCENT_MODIFIER_KEYS.has(key)) {
+    const preview = CLASS_BENEFIT_PREVIEWS[key as ClassBenefitPreviewKey];
+    return formatPercent(preview?.invertPercent ? 1 - value : value);
+  }
   return formatValue(value);
 }
 
@@ -426,7 +507,7 @@ export function getClassScaledTalentDescription(
 export function applyTransformStats(definition: DiceDefinition, transformIndex = 0): DiceDefinition {
   const stats = getTransformStats(definition, transformIndex);
   if (!stats) return definition;
-  if (stats.title && definition.title === stats.title) return definition;
+  if (definition.transformIndex !== undefined) return definition;
   const mergedSkills = mergeSkillsByIndex(definition.skills, stats.skills);
   const transformedDefinition: DiceDefinition = {
     ...definition,
@@ -442,6 +523,7 @@ export function applyTransformStats(definition: DiceDefinition, transformIndex =
     skills: mergedSkills,
     attackSfx: stats.attackSfx ?? definition.attackSfx,
     transformStats: definition.transformStats,
+    transformIndex,
     transformFlags: definition.transformFlags,
     alternateButton: definition.alternateButton,
     baseButton: definition.baseButton
@@ -543,7 +625,7 @@ export function getClassProgressionPreview(definition: DiceDefinition, classLeve
 
   DAMAGE_SCALING_KEYS.forEach((key) => {
     if (key === 'damageRange') return;
-    const label = DAMAGE_PREVIEW_LABELS[key] ?? key;
+    const label = CLASS_BENEFIT_PREVIEWS[key as ClassBenefitPreviewKey].label;
     pushNumericDelta(label, currentModifiers[key] as number | undefined, nextModifiers[key] as number | undefined);
   });
 
@@ -559,19 +641,25 @@ export function getClassProgressionPreview(definition: DiceDefinition, classLeve
     const nextSkill = next.skills[index];
     Object.entries(skill.classBenefits).forEach(([key]) => {
       if (seenBenefits.has(key) || DAMAGE_SCALING_KEY_SET.has(key)) return;
+      const preview = CLASS_BENEFIT_PREVIEWS[key as ClassBenefitPreviewKey] as ClassBenefitPreview | undefined;
+      if (!preview) return;
       seenBenefits.add(key);
-      const currentValue = (skill.modifiers as Record<string, unknown> | undefined)?.[key];
-      const nextValue = (nextSkill?.modifiers as Record<string, unknown> | undefined)?.[key];
+      const currentValue = key === 'manaNeeded'
+        ? skill.manaNeeded
+        : (skill.modifiers as Record<string, unknown> | undefined)?.[key];
+      const nextValue = key === 'manaNeeded'
+        ? nextSkill?.manaNeeded
+        : (nextSkill?.modifiers as Record<string, unknown> | undefined)?.[key];
       if (typeof currentValue !== 'number' || typeof nextValue !== 'number') return;
       const delta = nextValue - currentValue;
-      if (delta <= 0) return;
-      const preview: ClassBenefitPreview = CLASS_BENEFIT_PREVIEWS[key] ?? {
-        label: key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (letter) => letter.toUpperCase())
-      };
-      const displayDelta = preview.percent
-        ? formatPercent(delta)
-        : formatValue(Number(delta.toFixed(2)));
-      skillDeltas.push(`${preview.label} +${displayDelta}${preview.suffix ?? ''}`);
+      if (delta === 0) return;
+      const signedDelta = preview.invertPercent ? -delta : delta;
+      const absoluteDelta = Math.abs(signedDelta);
+      const displayDelta = PERCENT_MODIFIER_KEYS.has(key)
+        ? formatPercent(absoluteDelta)
+        : formatValue(Number(absoluteDelta.toFixed(2)));
+      const unit = preview.unit ? ` ${absoluteDelta === 1 ? preview.unit : `${preview.unit}s`}` : '';
+      skillDeltas.push(`${preview.label} ${signedDelta > 0 ? '+' : '-'}${displayDelta}${preview.suffix ?? ''}${unit}`);
     });
   });
 

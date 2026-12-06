@@ -1,13 +1,14 @@
 import Phaser from 'phaser';
 import { getAllDiceDefinitions, getClassCopyCost, getDiceProgress, getTalentClassNeeded, getTalents, getUnobtainableTalentReason, getDiceTokens, getDiamonds, getRemainingUsefulCopies, grantDiceCopies, grantTalent, isTalentOwned, setDiceProgress, setDiceTokens, setDiamonds } from '../data/dice';
-import { CasinoProgressStore } from '../systems/CasinoProgressStore';
+import { CasinoProgressStore } from '../systems/casino/CasinoProgressStore';
 import { PALETTE, drawPanel } from '../ui/theme';
 import { AlertManager } from '../utils/AlertManager';
 import { SCENE_KEYS } from './sceneKeys';
 import { formatCompact } from '../utils/FormatManager';
 import { DEV_MENU_AVAILABLE } from '../utils/BuildFlags';
-import { DUNGEON_DAILY_TICKETS, getDungeonModifier } from '../systems/DungeonEvent';
-import { getDungeonDevState, getDungeonEventWindowForScene, getDungeonProgress, getDungeonRun, grantDungeonTickets, setDungeonDevState } from '../systems/DungeonStore';
+import { DUNGEON_DAILY_TICKETS, getDungeonModifier } from '../systems/dungeon/DungeonEvent';
+import { getDungeonDevState, getDungeonEventWindowForScene, getDungeonProgress, getDungeonRun, grantDungeonTickets, setDungeonDevState } from '../systems/dungeon/DungeonStore';
+import { describeDungeonDebuff, getDungeonDebuffSchedule, type DungeonDebuffScheduleEntry } from '../systems/dungeon/DungeonDebuffs';
 
 export class DevScene extends Phaser.Scene {
   static readonly KEY = SCENE_KEYS.Dev;
@@ -163,7 +164,8 @@ export class DevScene extends Phaser.Scene {
     this.makeButton(x + width - 195, y + 24, 'REFRESH CYCLE', () => this.refreshDungeonCycle());
     this.makeButton(x + width - 300, y + 24, '+1 TICKET', () => this.grantTicketBundle(1));
     this.makeButton(x + width - 395, y + 24, '+10 TICKETS', () => this.grantTicketBundle(10));
-    this.dungeonCardsButton = this.makeButton(x + width - 90, y + 64, 'DUNGEON CARDS', () => this.toggleDungeonCards());
+    this.makeButton(x + width - 90, y + 64, 'HARD DEBUFFS', () => this.openDungeonDebuffSchedule());
+    this.dungeonCardsButton = this.makeButton(x + width - 225, y + 64, 'DUNGEON CARDS', () => this.toggleDungeonCards());
   }
 
   private toggleDungeonCards() {
@@ -211,6 +213,55 @@ export class DevScene extends Phaser.Scene {
     const progress = grantDungeonTickets(this, amount);
     AlertManager.toast(this, { type: 'success', message: `Granted ${amount} Dungeon ticket${amount === 1 ? '' : 's'} (${progress.ticketsRemaining} left).` });
     this.refresh();
+  }
+
+  // HARD debuffs are fixed to the event cycle, so this is exactly what every run on that date will face.
+  private getDungeonDebuffPrediction(): { eventKey: string; entries: DungeonDebuffScheduleEntry[] } {
+    const event = getDungeonEventWindowForScene(this);
+    const eventKey = event.eventKey || new Date(event.nextStartsAt).toISOString().slice(0, 10);
+    const entries = getDungeonDebuffSchedule({
+      eventKey,
+      hard: true
+    });
+    return { eventKey, entries };
+  }
+
+  private openDungeonDebuffSchedule() {
+    const prediction = this.getDungeonDebuffPrediction();
+    const { width, height } = this.scale;
+    const cx = width / 2;
+    const cy = height / 2;
+    const overlay = this.add.rectangle(cx, cy, width, height, 0x000000, 0.68).setInteractive();
+    const panel = this.add.rectangle(cx, cy, 720, 500, 0x102434, 0.99)
+      .setStrokeStyle(2, 0x9b5f3a)
+      .setInteractive();
+    const elements: Phaser.GameObjects.GameObject[] = [
+      overlay,
+      panel,
+      this.add.text(cx, cy - 216, 'HARD DEBUFF PREDICTION', {
+        fontFamily: 'Orbitron', fontSize: '20px', color: '#ff8a3d'
+      }).setOrigin(0.5),
+      this.add.text(cx, cy - 188, `${prediction.eventKey} • ${getDungeonModifier(prediction.eventKey).toUpperCase()} • CYCLE-FIXED`, {
+        fontFamily: 'Orbitron', fontSize: '10px', color: PALETTE.textMuted
+      }).setOrigin(0.5)
+    ];
+    prediction.entries.forEach((entry, index) => {
+      const rowY = cy - 148 + index * 30;
+      elements.push(
+        this.add.text(cx - 320, rowY, `W${entry.wave}`, {
+          fontFamily: 'Orbitron', fontSize: '12px', color: PALETTE.accent
+        }).setOrigin(0, 0.5),
+        this.add.text(cx - 266, rowY, describeDungeonDebuff(entry.debuff), {
+          fontFamily: 'Orbitron', fontSize: '11px', color: PALETTE.text, wordWrap: { width: 570 }
+        }).setOrigin(0, 0.5)
+      );
+    });
+    const dismiss = () => {
+      elements.forEach((element) => element.destroy());
+      close.destroy();
+    };
+    const close = this.makeButton(cx, cy + 214, 'CLOSE', dismiss);
+    overlay.on('pointerdown', dismiss);
   }
 
   private makeButton(x: number, y: number, label: string, onClick: () => void) {
@@ -406,7 +457,12 @@ export class DevScene extends Phaser.Scene {
         ? `${event.label} EVENT LIVE • CYCLE ${cycle}`
         : `EVENT CLOSED • NEXT ${new Date(event.nextStartsAt).toISOString().slice(5, 10)} • CYCLE ${cycle}`;
     const ticketState = `TICKETS ${dungeonProgress.ticketsRemaining}/${DUNGEON_DAILY_TICKETS}${dungeonProgress.ticketsRemaining > DUNGEON_DAILY_TICKETS ? ' OVER CAP' : ''}${dungeonRun ? ` • RUN WAVE ${dungeonRun.wave}` : ''}`;
-    this.dungeonStatusText.setText(`${eventState} • ${getDungeonModifier(eventKey).toUpperCase()}\n${ticketState} • DUNGEON CARDS ${dev.dungeonCardsEnabled ? 'ON' : 'OFF'}`);
+    const prediction = this.getDungeonDebuffPrediction();
+    const firstDebuff = prediction.entries[0];
+    const debuffState = firstDebuff
+      ? `W${firstDebuff.wave}: ${describeDungeonDebuff(firstDebuff.debuff)} • ${prediction.entries.length} ROLLS`
+      : 'NONE SCHEDULED';
+    this.dungeonStatusText.setText(`${eventState} • ${getDungeonModifier(eventKey).toUpperCase()}\n${ticketState} • DUNGEON CARDS ${dev.dungeonCardsEnabled ? 'ON' : 'OFF'}\nHARD DEBUFFS ${debuffState}`);
     this.dungeonToggleButton.setText(dev.forceEventActive ? 'RESTORE NORMAL' : 'PERMANENTIZE');
     this.dungeonCardsButton.setText(dev.dungeonCardsEnabled ? 'CARDS: ON' : 'CARDS: OFF');
 

@@ -2,7 +2,7 @@ import type Phaser from 'phaser';
 import { canReceiveUsefulCopies, getAllDiceDefinitions, getDiceTokens, getDiamonds, grantDiceCopies, setDiceTokens, setDiamonds } from '../data/dice';
 import { securePick } from '../utils/RandomManager';
 import { AchievementStore } from './AchievementStore';
-import { CasinoProgressStore } from './CasinoProgressStore';
+import { CasinoProgressStore } from './casino/CasinoProgressStore';
 import { ProfileStore, type PlayerProfile } from './ProfileStore';
 
 export type LoginRewardState = NonNullable<PlayerProfile['loginReward']>;

@@ -54,6 +54,10 @@ function resolve(combat, catalog, resolveRules = rules) {
   return resolveCombat(combat.state, combat.definitions, resolveRules, 'parity-seed', catalog);
 }
 
+function resolveWithSeed(combat, catalog, seed) {
+  return resolveCombat(combat.state, combat.definitions, rules, seed, catalog);
+}
+
 test('on-damaged skills fire through shields and apply status', () => {
   const player = definition('Attacker');
   const enemy = definition('Plated', {
@@ -73,6 +77,25 @@ test('on-damaged skills fire through shields and apply status', () => {
   assert.ok(resolution.events.some((event) => event.kind === 'status'));
   assert.ok(resolution.events.some((event) => event.kind === 'shield'));
   assert.ok(target.shieldHp >= 20);
+});
+
+test('a multi-projectile volley triggers on-damaged effects once', () => {
+  const attacker = definition('Volley', {
+    attack: 10,
+    skills: [{ type: 'Passive', title: 'Twin Shot', description: '', modifiers: { projectileCount: 1, criticalChanceIncrease: -1 } }]
+  });
+  const target = definition('Plated', {
+    attack: 1,
+    health: 1_000,
+    skills: [{ type: 'OnDamaged', title: 'Heavy Plating', description: '', modifiers: { shield: 20 } }]
+  });
+  const { combat, catalog } = setup([attacker], [target]);
+
+  const resolution = resolve(combat, catalog);
+  const shieldEvents = resolution.events.filter((event) => event.kind === 'shield');
+
+  assert.equal(shieldEvents.length, 1, 'the combined volley is one on-damaged trigger');
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'Plated').currentHealth, 980);
 });
 
 test('on-death damage and on-kill state persist in the authoritative result', () => {
@@ -100,6 +123,55 @@ test('on-death damage and on-kill state persist in the authoritative result', ()
   assert.equal(survivor.currentHealth, 95);
   assert.equal(survivor.attacksRemaining, 0);
   assert.ok(resolution.events.some((event) => event.kind === 'defeat'));
+});
+
+test('final-death on-kill and soul capture resolve before on-death effects', () => {
+  const executioner = definition('Executioner', {
+    attack: 500,
+    skills: [{
+      type: 'OnKill',
+      title: 'Spoils',
+      description: '',
+      modifiers: { grantAttacksToAlly: 1 }
+    }]
+  });
+  const soulkeeper = definition('Soulkeeper', {
+    attack: 1,
+    skills: [{
+      type: 'Passive',
+      title: 'Harvest',
+      description: '',
+      modifiers: { canConjureSouls: true, conjureType: 'enemy', noMaxSouls: true }
+    }]
+  });
+  const fragile = definition('Fragile', {
+    attack: 1,
+    health: 10,
+    skills: [{
+      type: 'OnDeath',
+      title: 'Last Rattle',
+      description: '',
+      modifiers: { skillDamage: 5 }
+    }]
+  });
+  const { combat, catalog } = setup([executioner, soulkeeper], [fragile]);
+  const resolution = resolve(combat, catalog);
+
+  const grantIndex = resolution.events.findIndex((event) => (
+    event.kind === 'skill' && event.text.includes('grants 1 attack to Soulkeeper')
+  ));
+  const soulIndex = resolution.events.findIndex((event) => (
+    event.kind === 'skill' && event.text.includes('captures a soul')
+  ));
+  const onDeathIndex = resolution.events.findIndex((event) => (
+    event.text.includes('leaves a nasty surprise')
+  ));
+
+  assert.ok(grantIndex >= 0, 'expected the on-kill grant event');
+  assert.ok(soulIndex >= 0, 'expected the soul capture event');
+  assert.ok(onDeathIndex >= 0, 'expected the on-death damage event');
+  assert.ok(grantIndex < soulIndex, 'on-kill should resolve before soul capture');
+  assert.ok(soulIndex < onDeathIndex, 'soul capture should resolve before on-death');
 });
 
 test('combat-start mana gain, foe gain, and steal update active charges', () => {
@@ -599,6 +671,149 @@ test('heal-on-attack targets a damaged ally instead of an enemy', () => {
   assert.ok(resolution.events.some((event) => event.kind === 'attack' && event.text.includes('heals')));
 });
 
+test('a lethal multi-projectile volley resolves before its target revives', () => {
+  const attacker = definition('MultiAttacker', {
+    attack: 50,
+    health: 1_000,
+    range: 6,
+    skills: [{
+      type: 'Passive',
+      title: 'Rapid Fire',
+      description: '',
+      modifiers: { projectileCount: 1, criticalChanceIncrease: -1 }
+    }]
+  });
+  const reviver = definition('Reviver', {
+    attack: 1,
+    health: 10,
+    skills: [{
+      type: 'OnDeath',
+      title: 'Second Wind',
+      description: '',
+      modifiers: { hasRevive: true, reviveChance: 1, reviveHealth: 1, maxRevives: 1 }
+    }]
+  });
+  const { combat, catalog } = setup([attacker], [reviver]);
+  combat.state.dice.find((die) => die.ownerId === 'enemy').attackDelta = -10;
+
+  const resolution = resolve(combat, catalog);
+  const after = resolution.state.dice.find((die) => die.typeId === 'Reviver');
+  assert.equal(after.isDestroyed, false);
+  assert.equal(after.currentHealth, 10);
+});
+
+test('damage range replaces base attack damage', () => {
+  const gambler = definition('Gambler', {
+    attack: 14,
+    health: 1_000,
+    range: 6,
+    skills: [{
+      type: 'Passive',
+      title: 'Loaded Odds',
+      description: '',
+      modifiers: { damageRange: [50, 50], criticalChanceIncrease: -1 }
+    }]
+  });
+  const target = definition('Target', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([gambler], [target]);
+  combat.state.dice.find((die) => die.ownerId === 'enemy').attackDelta = -10;
+  const resolution = resolve(combat, catalog);
+  const after = resolution.state.dice.find((die) => die.ownerId === 'enemy');
+  assert.equal(after.currentHealth, 950);
+});
+
+test('strike-first dice act before higher-row dice', () => {
+  const opener = definition('Opener', { attack: 5, health: 1_000, range: 6 });
+  const follower = definition('Follower', { attack: 5, health: 1_000, range: 6 });
+  const enemy = definition('Dummy', { attack: 1, health: 1_000, range: 1 });
+  const { combat, catalog } = setup([opener, follower], [enemy]);
+  const playerDice = combat.state.dice.filter((die) => die.ownerId === 'player');
+  const enemyDie = combat.state.dice.find((die) => die.ownerId === 'enemy');
+  playerDice[0].gridPosition = { row: 0, col: 4 };
+  playerDice[1].gridPosition = { row: 2, col: 4 };
+  playerDice[0].mana['strikeFirst'] = 1;
+  enemyDie.attackDelta = -10;
+
+  const resolution = resolve(combat, catalog);
+  const attacks = resolution.events.filter((event) => event.kind === 'attack' && event.ownerId === 'player');
+  assert.equal(attacks[0]?.sourceId, playerDice[0].instanceId);
+});
+
+test('heal-on-attack does not heal the enemy when no ally needs healing', () => {
+  const healer = definition('Selfless', {
+    attack: 10,
+    health: 1_000,
+    skills: [{
+      type: 'Passive',
+      title: 'Druidic Essence',
+      description: '',
+      modifiers: { healOnAttack: true }
+    }]
+  });
+  const enemy = definition('Bystander', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([healer], [enemy]);
+  const enemyDie = combat.state.dice.find((die) => die.ownerId === 'enemy');
+  enemyDie.currentHealth = 500;
+  enemyDie.attackDelta = -10;
+  const resolution = resolve(combat, catalog);
+  const after = resolution.state.dice.find((die) => die.ownerId === 'enemy');
+  assert.equal(after.currentHealth, 500);
+  assert.ok(!resolution.events.some((event) => event.kind === 'heal'));
+});
+
+test('healing scales with Combanity support', () => {
+  const healer = definition('CombanityHealer', {
+    attack: 10,
+    health: 1_000,
+    skills: [{
+      type: 'Passive',
+      title: 'Druidic Essence',
+      description: '',
+      modifiers: { healOnAttack: true }
+    }]
+  });
+  const enemy = definition('Idle', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([healer], [enemy]);
+  const healerDie = combat.state.dice.find((die) => die.ownerId === 'player');
+  const enemyDie = combat.state.dice.find((die) => die.ownerId === 'enemy');
+  healerDie.currentHealth = 500;
+  healerDie.combanityMultiplier = 3;
+  enemyDie.attackDelta = -10;
+  const resolution = resolve(combat, catalog);
+  const after = resolution.state.dice.find((die) => die.instanceId === healerDie.instanceId);
+  assert.ok(after.currentHealth >= 530);
+});
+
+test('poison damage ignores Combanity bonuses', () => {
+  const poisoner = definition('CombanityPoisoner', {
+    attack: 1,
+    health: 1_000,
+    skills: [{
+      type: 'Active',
+      title: 'Toxic Mark',
+      description: '',
+      manaNeeded: 1,
+      modifiers: {
+        poisonDamage: 25,
+        statusDuration: 3,
+        statusEffect: 'poison',
+        criticalChanceIncrease: -1
+      }
+    }]
+  });
+  const target = definition('CombanityTarget', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([poisoner], [target]);
+  const player = combat.state.dice.find((die) => die.ownerId === 'player');
+  const enemy = combat.state.dice.find((die) => die.ownerId === 'enemy');
+  player.mana['Toxic Mark:0'] = 1;
+  player.combanityMultiplier = 4;
+  enemy.combanityMultiplier = 5;
+
+  const resolution = resolve(combat, catalog);
+  const after = resolution.state.dice.find((die) => die.instanceId === enemy.instanceId);
+  assert.equal(after.currentHealth, 975);
+});
+
 test('transform active fires its on-transformed damage hook', () => {
   const player = definition('Shapeshifter', {
     attack: 1,
@@ -783,6 +998,53 @@ test('meteor uses its plus pattern for damage and lava', () => {
   assert.ok(resolution.state.dice.find((die) => die.typeId === 'First').currentHealth < 1_000);
   assert.ok(resolution.state.dice.find((die) => die.typeId === 'Second').currentHealth < 1_000);
   assert.equal(resolution.state.pools.length, 5);
+});
+
+test('meteor activates with only hasMeteor and falls back to the die attack', () => {
+  const meteor = definition('FallbackMeteor', {
+    attack: 37,
+    health: 1_000,
+    skills: [{
+      type: 'Active',
+      title: 'Bomb',
+      description: '',
+      manaNeeded: 1,
+      modifiers: { hasMeteor: true, criticalChanceIncrease: -1 }
+    }]
+  });
+  const target = definition('FallbackTarget', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([meteor], [target]);
+  combat.state.dice.find((die) => die.typeId === 'FallbackMeteor').mana['Bomb:0'] = 1;
+  combat.state.dice.find((die) => die.typeId === 'FallbackTarget').gridPosition = { row: 2, col: 2 };
+  const resolution = resolve(combat, catalog);
+  const meteorAfter = resolution.state.dice.find((die) => die.typeId === 'FallbackMeteor');
+
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'FallbackTarget').currentHealth, 963);
+  assert.equal(meteorAfter.mana['Bomb:0'], 0, 'the cast spends its active mana');
+  assert.ok(resolution.events.some((event) => event.text.includes('uses Bomb')), 'the active cast is logged');
+});
+
+test('meteor with a zero strike count does not cast and falls back to the basic attack', () => {
+  const meteor = definition('ZeroMeteor', {
+    attack: 37,
+    health: 1_000,
+    skills: [{
+      type: 'Active',
+      title: 'Bomb',
+      description: '',
+      manaNeeded: 1,
+      modifiers: { hasMeteor: true, meteorCount: 0 }
+    }]
+  });
+  const target = definition('ZeroTarget', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([meteor], [target]);
+  combat.state.dice.find((die) => die.typeId === 'ZeroMeteor').mana['Bomb:0'] = 1;
+  combat.state.dice.find((die) => die.typeId === 'ZeroTarget').gridPosition = { row: 2, col: 2 };
+  const resolution = resolve(combat, catalog);
+
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'ZeroTarget').currentHealth, 963, 'the die falls back to its basic attack');
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'ZeroMeteor').mana['Bomb:0'], 1, 'a zero-count meteor must not spend mana');
+  assert.ok(!resolution.events.some((event) => event.kind === 'skill' && event.text.includes('uses Bomb')), 'a zero-count meteor must not cast');
 });
 
 test('random meteor orientation is tile-based and still lays patterned lava', () => {
@@ -1025,7 +1287,7 @@ test('Mighty Roar teleports, executes Furious Claw, and stuns when no target is 
   const resolution = resolve(combat, catalog);
   const survivor = resolution.state.dice.find((die) => die.typeId === 'Target');
 
-  assert.ok(resolution.events.some((event) => event.text.includes('roars')));
+  assert.ok(resolution.events.some((event) => event.text.includes('teleports beside')));
   assert.ok(survivor.currentHealth < 1_000);
   assert.ok(survivor.stunTurns > 0);
 });
@@ -1058,6 +1320,33 @@ test('beam attacks strike the perpendicular line through the target', () => {
   assert.equal(resolution.state.dice.find((die) => die.typeId === 'OffLine').currentHealth, 1_000);
 });
 
+test('beam metadata without hasBeam does not fire the perpendicular line', () => {
+  const beam = definition('NoBeam', {
+    attack: 5,
+    health: 1_000,
+    range: 1,
+    skills: [{
+      type: 'Passive',
+      title: 'Unflagged Beam',
+      description: '',
+      modifiers: { beamDamage: 20 }
+    }]
+  });
+  const target = definition('NoBeamTarget', { attack: 1, health: 1_000 });
+  const line = definition('NoBeamLine', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([beam], [target, line]);
+  const player = combat.state.dice.find((die) => die.ownerId === 'player');
+  player.gridPosition = { row: 2, col: 3 };
+  const enemies = combat.state.dice.filter((die) => die.ownerId === 'enemy');
+  enemies[0].gridPosition = { row: 2, col: 2 };
+  enemies[1].gridPosition = { row: 0, col: 2 };
+  const resolution = resolve(combat, catalog);
+
+  const lineAfter = resolution.state.dice.find((die) => die.typeId === 'NoBeamLine');
+  assert.ok(!resolution.events.some((event) => event.text.includes('fires a beam')));
+  assert.equal(lineAfter.currentHealth, 1_000, 'the out-of-range line never takes beam damage without the flag');
+});
+
 test('charged spear pierces foes behind the primary target', () => {
   const spear = definition('Spear', {
     attack: 1,
@@ -1084,6 +1373,38 @@ test('charged spear pierces foes behind the primary target', () => {
 
   assert.ok(resolution.state.dice.find((die) => die.typeId === 'Target').currentHealth < 1_000);
   assert.ok(resolution.state.dice.find((die) => die.typeId === 'Behind').currentHealth < 1_000);
+});
+
+test('server pierce excludes infiltrators on the other board side', () => {
+  const attacker = definition('PierceSeam', {
+    attack: 5,
+    health: 1_000,
+    range: 6,
+    skills: [{
+      type: 'Passive',
+      title: 'Pierce Seam',
+      description: '',
+      modifiers: { hasPierce: true, pierceBehindRange: 1, pierceBehindDamage: 10 }
+    }]
+  });
+  const target = definition('PierceSeamTarget', { attack: 1, health: 1_000, range: 1 });
+  const behind = definition('PierceSeamBehind', { attack: 1, health: 1_000, range: 1 });
+  const infiltrator = definition('PierceSeamInfiltrator', { attack: 1, health: 1_000, range: 1 });
+  const { combat, catalog } = setup([attacker], [target, behind, infiltrator]);
+  const attackerDie = combat.state.dice.find((die) => die.typeId === 'PierceSeam');
+  const targetDie = combat.state.dice.find((die) => die.typeId === 'PierceSeamTarget');
+  const behindDie = combat.state.dice.find((die) => die.typeId === 'PierceSeamBehind');
+  const infiltratorDie = combat.state.dice.find((die) => die.typeId === 'PierceSeamInfiltrator');
+  attackerDie.gridPosition = { row: 2, col: 4 };
+  targetDie.gridPosition = { row: 2, col: 0 };
+  behindDie.gridPosition = { row: 2, col: 1 };
+  infiltratorDie.gridPosition = { row: 2, col: 1 };
+  infiltratorDie.mana['infiltrated'] = 1;
+
+  const resolution = resolve(combat, catalog);
+  assert.ok(resolution.state.dice.find((die) => die.typeId === 'PierceSeamTarget').currentHealth < 1_000);
+  assert.ok(resolution.state.dice.find((die) => die.typeId === 'PierceSeamBehind').currentHealth < 1_000);
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'PierceSeamInfiltrator').currentHealth, 1_000);
 });
 
 test('summoned dice use their placement pattern and rolled pips', () => {
@@ -1144,14 +1465,76 @@ test('soul dice capture defeated allies and gain their stat boost', () => {
   const { combat, catalog } = setup([soul, ally], [killer]);
   const playerDice = combat.state.dice.filter((die) => die.ownerId === 'player');
   playerDice[0].gridPosition = { row: 2, col: 4 };
+  playerDice[0].currentHealth = 50;
   playerDice[1].gridPosition = { row: 2, col: 3 };
   const resolution = resolve(combat, catalog);
   const survivor = resolution.state.dice.find((die) => die.typeId === 'Soul');
 
   assert.equal(survivor.mana.souls, 1);
   assert.equal(survivor.maxHealth, 120);
+  assert.equal(survivor.currentHealth, 70);
 });
 
+
+test('on-kill effects fire when a lethal blow revives its target', () => {
+  const executioner = definition('Executioner', {
+    attack: 1,
+    health: 1_000,
+    skills: [{
+      type: 'OnKill',
+      title: 'Aftermath',
+      description: '',
+      modifiers: { hasGrowth: true, growthDelta: 1, growthChance: 1 }
+    }]
+  });
+  const reviver = definition('Reviver', {
+    attack: 0,
+    health: 1_000,
+    skills: [{
+      type: 'OnDeath',
+      title: 'Second Wind',
+      description: '',
+      modifiers: { hasRevive: true, reviveChance: 1, reviveHealth: 1, maxRevives: 1 }
+    }]
+  });
+  const { combat, catalog } = setup([executioner], [reviver]);
+  combat.state.dice.find((die) => die.ownerId === 'enemy').currentHealth = 1;
+
+  const resolution = resolve(combat, catalog);
+  const survivor = resolution.state.dice.find((die) => die.ownerId === 'player');
+  assert.equal(survivor.growth, 1);
+  assert.equal(resolution.state.dice.find((die) => die.ownerId === 'enemy').isDestroyed, false);
+});
+
+test('soul capture fires when a lethal blow revives its target', () => {
+  const soul = definition('SoulHarvester', {
+    attack: 1,
+    health: 1_000,
+    skills: [{
+      type: 'Passive',
+      title: 'Soul Harvest',
+      description: '',
+      modifiers: { canConjureSouls: true, conjureType: 'enemy', maxSouls: 10 }
+    }]
+  });
+  const reviver = definition('Reviver', {
+    attack: 0,
+    health: 1_000,
+    skills: [{
+      type: 'OnDeath',
+      title: 'Second Wind',
+      description: '',
+      modifiers: { hasRevive: true, reviveChance: 1, reviveHealth: 1, maxRevives: 1 }
+    }]
+  });
+  const { combat, catalog } = setup([soul], [reviver]);
+  combat.state.dice.find((die) => die.ownerId === 'enemy').currentHealth = 1;
+
+  const resolution = resolve(combat, catalog);
+  const survivor = resolution.state.dice.find((die) => die.ownerId === 'player');
+  assert.equal(survivor.mana.souls, 1);
+  assert.equal(resolution.state.dice.find((die) => die.ownerId === 'enemy').isDestroyed, false);
+});
 
 test('plague converts a defeated enemy into a scaled allied die', () => {
   const zombie = definition('Zombie', {
@@ -1179,6 +1562,24 @@ test('plague converts a defeated enemy into a scaled allied die', () => {
   assert.equal(combat.definitions.get(raised.instanceId).attack, 300);
   assert.equal(raised.pips, 5);
   assert.ok(resolution.events.some((event) => event.kind === 'summon'));
+});
+
+test('plague metadata without hasPlague does not raise a die', () => {
+  const zombie = definition('NoPlagueZombie', {
+    attack: 500,
+    skills: [{
+      type: 'OnKill',
+      title: 'Unflagged Pandemic',
+      description: '',
+      modifiers: { plaguedDieType: 'Zombie', plaguedDieHealth: 0.3, plaguedDieAttack: 0.6 }
+    }]
+  });
+  const fragile = definition('NoPlagueFragile', { health: 10, attack: 1 });
+  const { combat, catalog } = setup([zombie], [fragile]);
+  const resolution = resolve(combat, catalog);
+
+  assert.equal(resolution.state.dice.some((die) => String(die.instanceId).includes('plague')), false);
+  assert.ok(!resolution.events.some((event) => event.kind === 'summon'));
 });
 
 test('plague does not raise a twenty-sixth living die for a side', () => {
@@ -1228,6 +1629,26 @@ test('on-death nuclear strike damages the opposite origin once', () => {
   const survivor = resolution.state.dice.find((die) => die.typeId === 'Brute');
   assert.equal(survivor.currentHealth, 376);
   assert.ok(resolution.events.some((event) => event.text.includes('nuclear strike')));
+});
+
+test('nuclear metadata without hasNuclear does not detonate', () => {
+  const nuclear = definition('NoNuclear', {
+    health: 100,
+    attack: 24,
+    skills: [{
+      type: 'OnDeath',
+      title: 'Unflagged Missile',
+      description: '',
+      modifiers: { nuclearDamage: 600, nuclearArea: '3x3' }
+    }]
+  });
+  const brute = definition('NoNuclearBrute', { health: 1_000, attack: 999 });
+  const { combat, catalog } = setup([nuclear], [brute]);
+  const resolution = resolve(combat, catalog);
+  const survivor = resolution.state.dice.find((die) => die.typeId === 'NoNuclearBrute');
+
+  assert.ok(survivor.currentHealth > 900, 'only the ordinary attack should land');
+  assert.ok(!resolution.events.some((event) => event.text.includes('nuclear strike')));
 });
 
 test('on-death nuclear retriggers after an immediate revive and applies timed counts', () => {
@@ -1339,6 +1760,32 @@ test('revenge requires hasRevenge and can trigger from a passive threshold', () 
   const unflaggedResolution = resolve(withoutFlag.combat, withoutFlag.catalog);
   const unflaggedSurvivor = unflaggedResolution.state.dice.find((die) => die.typeId === 'Striker');
   assert.equal(unflaggedSurvivor.currentHealth, 999);
+});
+
+test('revenge with zero configured hits does not trigger', () => {
+  const striker = definition('ZeroRevengeStriker', { attack: 60, health: 1_000 });
+  const defender = definition('ZeroRevengeDefender', {
+    attack: 1,
+    health: 100,
+    range: 1,
+    skills: [{
+      type: 'OnDamaged',
+      title: 'No Bite',
+      description: '',
+      modifiers: {
+        hasRevenge: true,
+        revengeThresholdRate: 0.5,
+        revengeHits: 0,
+        revengeDamage: 7
+      }
+    }]
+  });
+  const { combat, catalog } = setup([striker], [defender]);
+  combat.state.dice.find((die) => die.typeId === 'ZeroRevengeDefender').stunTurns = 1;
+  const resolution = resolve(combat, catalog);
+
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'ZeroRevengeStriker').currentHealth, 1_000);
+  assert.ok(!resolution.events.some((event) => event.text.includes('unleashes Revenge!')));
 });
 
 test('locked trigger metadata cannot leak nuclear strikes', () => {
@@ -1756,6 +2203,59 @@ test('ricochet healing requires hasRicochet and applies ricochetDropOff', () => 
   assert.ok(decayed[2] < defaulted[2]);
 });
 
+test('ricochet with zero bounces or no bounce target does not damage', () => {
+  const run = (ricochetCount, ricochetRange, bystanderPosition) => {
+    const attacker = definition('NoBounceAttacker', {
+      attack: 20,
+      health: 1_000,
+      range: 6,
+      skills: [{
+        type: 'Passive',
+        title: 'Ricochet',
+        description: '',
+        modifiers: { hasRicochet: true, ricochetCount, ricochetRange, ricochetDropOff: 0 }
+      }]
+    });
+    const target = definition('NoBounceTarget', { attack: 1, health: 1_000, range: 1 });
+    const bystander = definition('NoBounceBystander', { attack: 1, health: 1_000, range: 1 });
+    const { combat, catalog } = setup([attacker], [target, bystander]);
+    combat.state.dice.find((die) => die.ownerId === 'player').gridPosition = { row: 2, col: 4 };
+    const enemies = combat.state.dice.filter((die) => die.ownerId === 'enemy');
+    enemies[0].gridPosition = { row: 2, col: 2 };
+    enemies[1].gridPosition = bystanderPosition;
+    const resolution = resolve(combat, catalog);
+    return resolution.state.dice.find((die) => die.typeId === 'NoBounceBystander').currentHealth;
+  };
+
+  assert.equal(run(0, 2, { row: 2, col: 3 }), 1_000, 'zero bounces must not hit an adjacent bystander');
+  assert.equal(run(1, 1, { row: 4, col: 4 }), 1_000, 'a bounce with no in-range victim must not fire');
+});
+
+test('ricochet healing stays inactive without healOnAttack', () => {
+  const healer = definition('NoHealOnAttack', {
+    attack: 20,
+    health: 1_000,
+    range: 6,
+    skills: [{
+      type: 'Passive',
+      title: 'Ricochet',
+      description: '',
+      modifiers: { hasRicochet: true, ricochetCount: 1, ricochetRange: 2, ricochetDropOff: 0.5 }
+    }]
+  });
+  const ally = definition('NoHealAlly', { attack: 1, health: 100, range: 1 });
+  const enemy = definition('NoHealEnemy', { attack: 1, health: 1_000, range: 1 });
+  const { combat, catalog } = setup([healer, ally], [enemy]);
+  const playerDice = combat.state.dice.filter((die) => die.ownerId === 'player');
+  playerDice[0].gridPosition = { row: 2, col: 4 };
+  playerDice[1].gridPosition = { row: 2, col: 3 };
+  playerDice[1].currentHealth = 30;
+
+  const resolution = resolve(combat, catalog);
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'NoHealAlly').currentHealth, 30);
+  assert.ok(!resolution.events.some((event) => event.kind === 'heal'));
+});
+
 test('ricochet damage is available when hasRicochet is enabled', () => {
   const run = (hasRicochet) => {
     const attacker = definition('RicochetAttacker', {
@@ -2070,8 +2570,8 @@ test('passive attack and projectile counts add hits without skillDuration', () =
   assert.equal(victim.currentHealth, 9_996);
 });
 
-test('acquireTarget distributes extra projectiles across eligible foes', () => {
-  const caster = definition('AcquireCaster', {
+test('multi-projectile basic attacks keep every projectile on the selected target', () => {
+  const caster = definition('MultiProjectileCaster', {
     attack: 10,
     health: 1_000,
     range: 6,
@@ -2079,14 +2579,16 @@ test('acquireTarget distributes extra projectiles across eligible foes', () => {
       type: 'Passive',
       title: 'Scatter Shot',
       description: '',
-      modifiers: { projectileCount: 2, acquireTarget: true }
+      modifiers: { projectileCount: 2 }
     }]
   });
-  const targets = ['AcquireOne', 'AcquireTwo', 'AcquireThree'].map((typeId) => definition(typeId, { attack: 0, health: 100 }));
+  const targets = ['MultiProjectileOne', 'MultiProjectileTwo', 'MultiProjectileThree']
+    .map((typeId) => definition(typeId, { attack: 0, health: 100 }));
   const { combat, catalog } = setup([caster], targets);
   const resolution = resolve(combat, catalog);
   const health = targets.map(({ typeId }) => resolution.state.dice.find((die) => die.typeId === typeId).currentHealth);
-  assert.deepEqual(health, [90, 90, 90]);
+  assert.equal(health.filter((value) => value < 100).length, 1);
+  assert.equal(health.filter((value) => value < 100)[0], 70);
 });
 
 test('strike-first logs the target and records shield absorption', () => {
@@ -2137,6 +2639,7 @@ test('on-transformed maul teleports beside the nearest foe and applies skill dam
         description: '',
         modifiers: {
           skillDamage: 250,
+          teleportToTarget: true,
           lowHpThresholdRate: 1,
           lowHpDamageBonusRate: 0.5,
           criticalChanceIncrease: -1
@@ -2166,6 +2669,56 @@ test('on-transformed maul teleports beside the nearest foe and applies skill dam
     && event.sourceId === transformed.instanceId
     && event.targetId === survivor.instanceId
     && event.amount === 375
+  )));
+});
+
+test('turn-limit results compare living dice like PvE', () => {
+  const player = definition('TurnLimitPlayer', { attack: 1, health: 10_000 });
+  const enemy = definition('TurnLimitEnemy', { attack: 1, health: 10_000 });
+  const { combat, catalog } = setup([player, player], [enemy]);
+  combat.state.dice
+    .filter((die) => die.ownerId === 'player')
+    .forEach((die) => { die.currentHealth = 10; });
+  combat.state.dice.find((die) => die.ownerId === 'enemy').currentHealth = 9_000;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 0 });
+  assert.equal(resolution.result, 'victory');
+  assert.equal(resolution.winnerId, 'player');
+});
+
+test('hits-all-foes actives require an in-range target unless they can fire without one', () => {
+  const rain = (extra = {}) => definition('RainParity', {
+    attack: 1,
+    health: 1_000,
+    range: 1,
+    skills: [{
+      type: 'Active',
+      title: 'Rain',
+      description: '',
+      manaNeeded: 1,
+      modifiers: { skillDamage: 50, hitsAllFoes: true, consumeAttack: false, ...extra }
+    }]
+  });
+  const target = definition('RainTarget', { attack: 1, health: 1_000 });
+
+  const placeOutOfRange = ({ combat }) => {
+    combat.state.dice.find((die) => die.ownerId === 'player').gridPosition = { row: 0, col: 0 };
+    combat.state.dice.find((die) => die.ownerId === 'enemy').gridPosition = { row: 0, col: 0 };
+  };
+  const blocked = setup([rain()], [target]);
+  placeOutOfRange(blocked);
+  blocked.combat.state.dice.find((die) => die.ownerId === 'player').mana['Rain:0'] = 1;
+  const blockedResolution = resolve(blocked.combat, blocked.catalog, { ...rules, turnLimit: 0 });
+  assert.equal(blockedResolution.events.some((event) => event.text.includes('uses Rain')), false);
+
+  const allowed = setup([rain({ canFireWithNoTargets: true })], [target]);
+  placeOutOfRange(allowed);
+  const playerId = allowed.combat.state.dice.find((die) => die.ownerId === 'player').instanceId;
+  const targetId = allowed.combat.state.dice.find((die) => die.ownerId === 'enemy').instanceId;
+  allowed.combat.state.dice.find((die) => die.ownerId === 'player').mana['Rain:0'] = 1;
+  const allowedResolution = resolve(allowed.combat, allowed.catalog, { ...rules, turnLimit: 0 });
+  assert.ok(allowedResolution.events.some((event) => (
+    event.kind === 'damage' && event.sourceId === playerId && event.targetId === targetId
   )));
 });
 
@@ -2588,6 +3141,32 @@ test('judgment hammer falls back to the attacker attack when damage is omitted',
   assert.equal(durableAfter.currentHealth, 500);
 });
 
+test('hammer metadata without hasHammer does not fall on a kill', () => {
+  const judge = definition('NoHammerJudge', {
+    attack: 500,
+    health: 1_000,
+    range: 6,
+    skills: [{
+      type: 'OnKill',
+      title: 'Unflagged Hammer',
+      description: '',
+      modifiers: { hammerDamage: 150, hammerRadius: 1 }
+    }]
+  });
+  const fragile = definition('NoHammerFragile', { attack: 1, health: 10 });
+  const durable = definition('NoHammerDurable', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([judge], [fragile, durable]);
+  const player = combat.state.dice.find((die) => die.ownerId === 'player');
+  const [fragileDie, durableDie] = combat.state.dice.filter((die) => die.ownerId === 'enemy');
+  player.gridPosition = { row: 2, col: 4 };
+  fragileDie.gridPosition = { row: 2, col: 0 };
+  durableDie.gridPosition = { row: 2, col: 1 };
+  const resolution = resolve(combat, catalog);
+
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'NoHammerDurable').currentHealth, 1_000);
+  assert.ok(!resolution.events.some((event) => event.text.includes('Hammer marks')));
+});
+
 test('judgment hammer does not retrigger when the skill disallows it', () => {
   const judge = definition('RetriggerJudge', {
     attack: 500,
@@ -2668,6 +3247,7 @@ test('Druidic Essence heals once per projectile', () => {
   const { combat, catalog } = setup([healer, ally], [enemy]);
   const wounded = combat.state.dice.find((die) => die.typeId === 'Wounded');
   wounded.currentHealth = 10;
+  wounded.gridPosition = { row: 0, col: 0 };
 
   const resolution = resolve(combat, catalog);
   const healed = resolution.state.dice.find((die) => die.typeId === 'Wounded');
@@ -2692,7 +3272,9 @@ test('heal feedback reports the full amount even when the target overheals', () 
   const ally = definition('NearlyFull', { attack: 1, health: 100 });
   const enemy = definition('Raider', { attack: 1, health: 1_000 });
   const { combat, catalog } = setup([healer, ally], [enemy]);
-  combat.state.dice.find((die) => die.typeId === 'NearlyFull').currentHealth = 99;
+  const nearlyFull = combat.state.dice.find((die) => die.typeId === 'NearlyFull');
+  nearlyFull.currentHealth = 99;
+  nearlyFull.gridPosition = { row: 0, col: 0 };
 
   const resolution = resolve(combat, catalog);
   const healed = resolution.state.dice.find((die) => die.typeId === 'NearlyFull');
@@ -2769,12 +3351,14 @@ test('basic healing chooses the lowest health ratio, not the lowest current heal
   });
   const lowHealth = definition('LowHealth', { health: 100 });
   const lowRatio = definition('LowRatio', { health: 200 });
-  const enemy = definition('Raider', { attack: 1, health: 1_000 });
+  const enemy = definition('Raider', { attack: 1, health: 1_000, range: 1 });
   const { combat, catalog } = setup([healer, lowHealth, lowRatio], [enemy]);
   const lowHealthDie = combat.state.dice.find((die) => die.typeId === 'LowHealth');
   const lowRatioDie = combat.state.dice.find((die) => die.typeId === 'LowRatio');
   lowHealthDie.currentHealth = 30;
+  lowHealthDie.gridPosition = { row: 0, col: 0 };
   lowRatioDie.currentHealth = 40;
+  lowRatioDie.gridPosition = { row: 0, col: 1 };
 
   const resolution = resolve(combat, catalog);
 
@@ -2830,6 +3414,36 @@ test('on-damaged shields scale with damage buffs', () => {
   assert.equal(target.shieldHp, 30);
 });
 
+test('active Bulwark shields scale with damage buffs', () => {
+  const bulwark = definition('BulwarkDie', {
+    attack: 1,
+    health: 100_000,
+    skills: [{
+      type: 'Active',
+      title: 'Bulwark',
+      description: '',
+      manaNeeded: 1,
+      modifiers: { shield: 300, statusDuration: 2 }
+    }]
+  });
+  const enemy = definition('Raider', { attack: 5, health: 1_000 });
+  const { combat, catalog } = setup([bulwark], [enemy]);
+  combat.state.dice.find((die) => die.ownerId === 'player').mana['Bulwark:0'] = 1;
+  combat.state.diceCards.player.push({
+    key: 'Type Upgrade:BulwarkDie:Bronze',
+    title: 'Type Upgrade',
+    rarity: 'Bronze',
+    kind: 'Type Upgrade',
+    typeId: 'BulwarkDie'
+  });
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const shieldEvents = resolution.events.filter((event) => event.kind === 'shield');
+
+  assert.equal(shieldEvents.length, 1);
+  assert.equal(shieldEvents[0].amount, 450);
+});
+
 test('typed transform skill rows replace the base skill instead of merging it', () => {
   const shifter = definition('Shifter', {
     attack: 10,
@@ -2854,13 +3468,14 @@ test('typed transform skill rows replace the base skill instead of merging it', 
     }]
   });
   const ally = definition('Wounded', { health: 100 });
-  const enemy = definition('Target', { attack: 1, health: 1_000 });
+  const enemy = definition('Target', { attack: 1, health: 1_000, range: 1 });
   const { combat, catalog } = setup([shifter, ally], [enemy]);
   const player = combat.state.dice.find((die) => die.typeId === 'Shifter');
   const wounded = combat.state.dice.find((die) => die.typeId === 'Wounded');
   player.pips = 1;
   player.mana['Shift:1'] = 1;
   wounded.currentHealth = 50;
+  wounded.gridPosition = { row: 0, col: 0 };
 
   const resolution = resolve(combat, catalog);
 
@@ -3150,6 +3765,25 @@ test('slow stack durations expire independently', () => {
   assert.equal(enemy.mana['status:slow'], 2);
 });
 
+test('basic attacks do not consume rapidFireIncrease as projectiles', () => {
+  const shooter = definition('RapidBasic', {
+    attack: 10,
+    health: 1_000,
+    skills: [{
+      type: 'Passive',
+      title: 'Rapid Chamber',
+      description: '',
+      modifiers: { rapidFireIncrease: 1 }
+    }]
+  });
+  const target = definition('RapidBasicTarget', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([shooter], [target]);
+
+  const resolution = resolve(combat, catalog);
+
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'RapidBasicTarget').currentHealth, 990);
+});
+
 test('active rapid-fire adds passive rapid-fire increase and fires each shot', () => {
   const shooter = definition('SlugfestParity', {
     attack: 1,
@@ -3166,7 +3800,7 @@ test('active rapid-fire adds passive rapid-fire increase and fires each shot', (
         title: 'Slugfest',
         description: '',
         manaNeeded: 1,
-        modifiers: { rapidFireCount: 3, skillDamage: 10 }
+        modifiers: { rapidFireCount: 3, skillDamage: 10, projectileCountIncrease: 9, attackCountIncrease: 9 }
       }
     ]
   });
@@ -3179,6 +3813,159 @@ test('active rapid-fire adds passive rapid-fire increase and fires each shot', (
 
   assert.equal(targetAfter.currentHealth, 960);
   assert.ok(resolution.events.some((event) => event.text.includes('fires 4 shots')));
+});
+
+test('Rapid Fire counts only the selected Active plus eligible non-phase skills', () => {
+  const shooter = definition('RapidSources', {
+    attack: 1,
+    health: 1_000,
+    skills: [
+      { type: 'Passive', title: 'Rapid Chamber', description: '', modifiers: { rapidFireIncrease: 1 } },
+      { type: 'Passive', title: 'Locked Chamber', description: '', modifiers: { rapidFireIncrease: 4, unlockAtClass: 5 } },
+      { type: 'Passive', title: 'Threshold Chamber', description: '', modifiers: { rapidFireIncrease: 1, skillRangeThreshold: 1 } },
+      { type: 'CombatStart', title: 'Opening Burst', description: '', modifiers: { rapidFireIncrease: 5 } },
+      { type: 'Active', title: 'Slugfest', description: '', manaNeeded: 1, modifiers: { rapidFireCount: 3, skillDamage: 10 } },
+      { type: 'Active', title: 'Other Volley', description: '', manaNeeded: 1, modifiers: { rapidFireIncrease: 4 } },
+      { type: 'OnKill', title: 'Finisher', description: '', modifiers: { rapidFireIncrease: 2 } }
+    ]
+  });
+  const target = definition('RapidSourceTarget', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([shooter], [target]);
+  combat.state.dice.find((die) => die.typeId === 'RapidSources').mana['Slugfest:4'] = 1;
+
+  const resolution = resolve(combat, catalog);
+
+  assert.ok(resolution.events.some((event) => event.text.includes('fires 7 shots')));
+});
+
+test('Rapid Fire requires a target before spending mana', () => {
+  const shooter = definition('RapidNoTarget', {
+    attack: 1,
+    range: 1,
+    health: 1_000,
+    skills: [{
+      type: 'Active',
+      title: 'Slugfest',
+      description: '',
+      manaNeeded: 1,
+      modifiers: { rapidFireCount: 2, skillDamage: 10 }
+    }]
+  });
+  const target = definition('RapidNoTargetFoe', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([shooter], [target]);
+  const foe = combat.state.dice.find((die) => die.typeId === 'RapidNoTargetFoe');
+  foe.gridPosition = { row: 0, col: 4 };
+  foe.zone = 'board';
+  const caster = combat.state.dice.find((die) => die.typeId === 'RapidNoTarget');
+  caster.mana['Slugfest:0'] = 1;
+
+  const resolution = resolve(combat, catalog);
+
+  assert.ok(!resolution.events.some((event) => event.text.includes('uses Slugfest')));
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'RapidNoTarget').mana['Slugfest:0'], 1);
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'RapidNoTargetFoe').currentHealth, 1_000, 'the alive but out-of-range foe is not hit');
+});
+
+test('Slugfest follows the die targeting mode without skillTargeting', () => {
+  const shooter = definition('SlugfestNearest', {
+    attack: 1,
+    health: 1_000,
+    targetingMode: 'Nearest',
+    skills: [{
+      type: 'Active',
+      title: 'Slugfest',
+      description: '',
+      manaNeeded: 1,
+      modifiers: { rapidFireCount: 2, skillDamage: 10, criticalChanceIncrease: -1 }
+    }]
+  });
+  const far = definition('SlugfestFar', { attack: 1, health: 1_000 });
+  const near = definition('SlugfestNear', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([shooter], [far, near]);
+  combat.state.dice.find((die) => die.typeId === 'SlugfestNearest').mana['Slugfest:0'] = 1;
+
+  const resolution = resolve(combat, catalog);
+
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'SlugfestFar').currentHealth, 980);
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'SlugfestNear').currentHealth, 1_000);
+});
+
+test('active rapid-fire skips an avoider while selecting each shot', () => {
+  const shooter = definition('SlugfestAvoidance', {
+    attack: 1,
+    health: 1_000,
+    range: 6,
+    targetingMode: 'Nearest',
+    skills: [{
+      type: 'Active',
+      title: 'Slugfest',
+      description: '',
+      manaNeeded: 1,
+      modifiers: { rapidFireCount: 2, skillDamage: 20, criticalChanceIncrease: -1 }
+    }]
+  });
+  const avoider = definition('SlugfestAvoider', {
+    attack: 1,
+    health: 1_000,
+    skills: [{ type: 'Passive', title: 'Distorting Appearance', description: '', modifiers: { avoidAttackChance: 1 } }]
+  });
+  const alternate = definition('SlugfestAlternate', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([shooter], [avoider, alternate]);
+  combat.state.dice.find((die) => die.typeId === 'SlugfestAvoidance').mana['Slugfest:0'] = 1;
+
+  const resolution = resolve(combat, catalog);
+
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'SlugfestAvoider').currentHealth, 1_000);
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'SlugfestAlternate').currentHealth, 960);
+});
+
+test('Slugfest re-selects a new target after a kill', () => {
+  const shooter = definition('SlugfestRetarget', {
+    attack: 1,
+    health: 1_000,
+    range: 6,
+    targetingMode: 'Nearest',
+    skills: [{
+      type: 'Active',
+      title: 'Slugfest',
+      description: '',
+      manaNeeded: 1,
+      modifiers: { rapidFireCount: 2, skillDamage: 20, criticalChanceIncrease: -1 }
+    }]
+  });
+  const weak = definition('SlugfestRetargetWeak', { attack: 1, health: 10 });
+  const far = definition('SlugfestRetargetFar', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([shooter], [weak, far]);
+  combat.state.dice.find((die) => die.typeId === 'SlugfestRetarget').mana['Slugfest:0'] = 1;
+
+  const resolution = resolve(combat, catalog);
+
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'SlugfestRetargetWeak').isDestroyed, true);
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'SlugfestRetargetFar').currentHealth, 980);
+});
+
+test('Slugfest prefers skillTargeting over the die targeting mode', () => {
+  const shooter = definition('SlugfestFurthest', {
+    attack: 1,
+    health: 1_000,
+    targetingMode: 'Nearest',
+    skills: [{
+      type: 'Active',
+      title: 'Slugfest',
+      description: '',
+      manaNeeded: 1,
+      modifiers: { rapidFireCount: 2, skillDamage: 10, skillTargeting: 'Furthest', criticalChanceIncrease: -1 }
+    }]
+  });
+  const far = definition('SlugfestFurthestFar', { attack: 1, health: 1_000 });
+  const near = definition('SlugfestFurthestNear', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([shooter], [far, near]);
+  combat.state.dice.find((die) => die.typeId === 'SlugfestFurthest').mana['Slugfest:0'] = 1;
+
+  const resolution = resolve(combat, catalog);
+
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'SlugfestFurthestNear').currentHealth, 980);
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'SlugfestFurthestFar').currentHealth, 1_000);
 });
 
 test('active instakill bypasses shields on non-boss targets', () => {
@@ -3274,6 +4061,65 @@ test('server splash crosses connected boards from the struck target on every tri
   }
 });
 
+test('server splash skips own-side infiltrators across the seam on every trigger', () => {
+  const run = (type, hasSplash) => {
+    const source = definition('SeamOwnSplashSource', {
+      attack: 1,
+      health: 1_000,
+      range: 6,
+      targetingMode: 'Weakest',
+      skills: [{
+        type,
+        title: 'Seam Area',
+        description: '',
+        ...(type === 'Active' ? { manaNeeded: 1 } : {}),
+        modifiers: { hasSplash, splashDamage: 20, activeSkillTargeting: 'Weakest' }
+      }]
+    });
+    const target = definition('SeamOwnSplashTarget', { attack: 1, health: 500 });
+    const sameBoard = definition('SeamOwnSplashSameBoard', { attack: 1, health: 1_000 });
+    const enemyInfiltrator = definition('SeamOwnSplashEnemyInfiltrator', { attack: 1, health: 1_000 });
+    const ownInfiltrator = definition('SeamOwnSplashOwnInfiltrator', { attack: 1, health: 1_000 });
+    const distant = definition('SeamOwnSplashDistant', { attack: 1, health: 1_000 });
+    const { combat, catalog } = setup([source, ownInfiltrator], [target, sameBoard, enemyInfiltrator, distant]);
+    const sourceDie = combat.state.dice.find((die) => die.typeId === 'SeamOwnSplashSource');
+    const targetDie = combat.state.dice.find((die) => die.typeId === 'SeamOwnSplashTarget');
+    const sameBoardDie = combat.state.dice.find((die) => die.typeId === 'SeamOwnSplashSameBoard');
+    const enemyInfiltratorDie = combat.state.dice.find((die) => die.typeId === 'SeamOwnSplashEnemyInfiltrator');
+    const ownInfiltratorDie = combat.state.dice.find((die) => die.typeId === 'SeamOwnSplashOwnInfiltrator');
+    const distantDie = combat.state.dice.find((die) => die.typeId === 'SeamOwnSplashDistant');
+    sourceDie.gridPosition = { row: 0, col: 4 };
+    targetDie.gridPosition = { row: 2, col: 0 };
+    sameBoardDie.gridPosition = { row: 2, col: 1 };
+    enemyInfiltratorDie.gridPosition = { row: 2, col: 4 };
+    enemyInfiltratorDie.mana.infiltrated = 1;
+    ownInfiltratorDie.gridPosition = { row: 3, col: 0 };
+    ownInfiltratorDie.mana.infiltrated = 1;
+    distantDie.gridPosition = { row: 2, col: 2 };
+    if (type === 'Active') sourceDie.mana['Seam Area:0'] = 1;
+
+    const resolution = resolve(combat, catalog);
+    const health = (typeId) => resolution.state.dice.find((die) => die.typeId === typeId).currentHealth;
+    return {
+      target: health('SeamOwnSplashTarget'),
+      sameBoard: health('SeamOwnSplashSameBoard'),
+      enemyInfiltrator: health('SeamOwnSplashEnemyInfiltrator'),
+      ownInfiltrator: health('SeamOwnSplashOwnInfiltrator'),
+      distant: health('SeamOwnSplashDistant')
+    };
+  };
+
+  for (const type of ['Active', 'CombatStart', 'Passive']) {
+    const withoutSplash = run(type, false);
+    const withSplash = run(type, true);
+    assert.equal(withoutSplash.target - withSplash.target, 0, `${type} splash should not hit the struck target again`);
+    assert.ok(withoutSplash.sameBoard - withSplash.sameBoard > 0, `${type} splash should hit the target board`);
+    assert.ok(withoutSplash.enemyInfiltrator - withSplash.enemyInfiltrator > 0, `${type} splash should hit an enemy infiltrator across the seam`);
+    assert.equal(withoutSplash.ownInfiltrator - withSplash.ownInfiltrator, 0, `${type} splash must not hit a player-owned infiltrator on the enemy board`);
+    assert.equal(withoutSplash.distant - withSplash.distant, 0, `${type} splash should skip foes outside the connected radius`);
+  }
+});
+
 test('server heatwave pulses from the caster across both connected boards on every trigger', () => {
   const run = (type) => {
     const source = definition('HeatCaster', {
@@ -3326,4 +4172,763 @@ test('server heatwave pulses from the caster across both connected boards on eve
     assert.equal(result.nearTargetHealth, 1_000, `${type} heatwave should not center on the struck target`);
     assert.equal(result.farHealth, 1_000, `${type} heatwave should skip foes outside the caster radius`);
   }
+});
+
+test('instakill executes a non-boss target through damage reduction', () => {
+  const reaper = definition('Reaper', {
+    attack: 10,
+    skills: [{
+      type: 'Active',
+      title: 'Touch',
+      description: '',
+      manaNeeded: 5,
+      modifiers: { instakill: true }
+    }]
+  });
+  const tank = definition('Tank', { attack: 1, health: 500, range: 1 });
+  const { combat, catalog } = setup([reaper], [tank]);
+  const caster = combat.state.dice.find((die) => die.ownerId === 'player');
+  const victim = combat.state.dice.find((die) => die.ownerId === 'enemy');
+  caster.mana['Touch:0'] = 5;
+  victim.combanityReduction = 0.5;
+  const resolution = resolve(combat, catalog);
+  assert.ok(resolution.state.dice.find((die) => die.typeId === 'Tank').isDestroyed);
+});
+
+test('on-kill metadata does not apply status effects', () => {
+  const killer = definition('Killer', {
+    attack: 500,
+    skills: [{
+      type: 'OnKill',
+      title: 'Toxic Spoils',
+      description: '',
+      modifiers: { statusEffect: 'poison', poisonDamage: 7, statusDuration: 2 }
+    }]
+  });
+  const victim = definition('Victim', { attack: 1, health: 10 });
+  const { combat, catalog } = setup([killer], [victim]);
+  const resolution = resolve(combat, catalog);
+  const survivor = resolution.state.dice.find((die) => die.ownerId === 'player');
+  assert.equal(survivor.poisonStacks?.length ?? 0, 0);
+  assert.ok(!resolution.events.some((event) => event.kind === 'status'));
+});
+
+test('avoidance only rolls within the avoider\'s own range', () => {
+  const avoidSkill = {
+    type: 'Passive',
+    title: 'Distorting Appearance',
+    description: '',
+    modifiers: { avoidAttackChance: 1 }
+  };
+  const attacker = definition('Shooter', { attack: 10, range: 6 });
+  const outOfRange = definition('OutOfRangeAvoider', { attack: 1, health: 100, range: 1, skills: [avoidSkill] });
+  const outOfRangeCombat = setup([attacker], [outOfRange]);
+  outOfRangeCombat.combat.state.dice.find((die) => die.ownerId === 'enemy').gridPosition = { row: 1, col: 2 };
+  const outOfRangeResolution = resolve(outOfRangeCombat.combat, outOfRangeCombat.catalog);
+  assert.ok(outOfRangeResolution.state.dice.find((die) => die.typeId === 'OutOfRangeAvoider').currentHealth < 100);
+
+  const inRange = definition('InRangeAvoider', { attack: 1, health: 100, range: 6, skills: [avoidSkill] });
+  const inRangeCombat = setup([attacker], [inRange]);
+  const inRangeResolution = resolve(inRangeCombat.combat, inRangeCombat.catalog);
+  assert.equal(inRangeResolution.state.dice.find((die) => die.typeId === 'InRangeAvoider').currentHealth, 100);
+});
+
+test('range-threshold bonus strikes ignore the combanity multiplier', () => {
+  const claw = definition('Claw', {
+    attack: 10,
+    range: 6,
+    skills: [{
+      type: 'Passive',
+      title: 'Furious Claw',
+      description: '',
+      modifiers: { attackCount: 1, skillRangeThreshold: 2, criticalChanceIncrease: -1 }
+    }]
+  });
+  const target = definition('ClawTarget', { attack: 1, health: 100, range: 1 });
+  const { combat, catalog } = setup([claw], [target]);
+  combat.state.dice.find((die) => die.typeId === 'Claw').combanityMultiplier = 2;
+  const resolution = resolve(combat, catalog);
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'ClawTarget').currentHealth, 70);
+});
+
+test('duality copies keep independent mana pools', () => {
+  const caster = definition('ManaCaster', {
+    skills: [{ type: 'Active', title: 'Mana Bolt', description: '', manaNeeded: 5, modifiers: {} }]
+  });
+  const target = definition('ManaTarget', { attack: 1, health: 1_000 });
+  const { combat } = setup([caster], [target], [], { ...rules, randomMode: true, randomModifier: 'Duality' });
+  const original = combat.state.dice.find((die) => die.ownerId === 'player' && !die.instanceId.endsWith(':dual'));
+  const copy = combat.state.dice.find((die) => die.ownerId === 'player' && die.instanceId.endsWith(':dual'));
+  assert.ok(original);
+  assert.ok(copy);
+
+  original.mana['Mana Bolt:0'] = 2;
+  assert.equal(copy.mana['Mana Bolt:0'], undefined);
+  copy.mana['Mana Bolt:0'] = 3;
+  assert.equal(original.mana['Mana Bolt:0'], 2);
+  assert.notEqual(copy.mana, original.mana);
+});
+
+test('taunt pulls a basic attack to the shield within taunt range', () => {
+  const attacker = definition('ShortRange', { attack: 20, health: 1_000, range: 1 });
+  const shield = definition('TauntShield', {
+    attack: 1,
+    health: 1_000,
+    range: 1,
+    skills: [{
+      type: 'CombatStart',
+      title: 'Taunt',
+      description: '',
+      modifiers: { tauntRange: 2, tauntDuration: 2 }
+    }]
+  });
+  const { combat, catalog } = setup([attacker], [shield]);
+  const attackerDie = combat.state.dice.find((die) => die.typeId === 'ShortRange');
+  const shieldDie = combat.state.dice.find((die) => die.typeId === 'TauntShield');
+  attackerDie.gridPosition = { row: 1, col: 3 };
+  shieldDie.gridPosition = { row: 1, col: 0 };
+  attackerDie.tauntedBySourceId = shieldDie.instanceId;
+  attackerDie.tauntTurns = 2;
+
+  const resolution = resolve(combat, catalog);
+  const damagedShield = resolution.state.dice.find((die) => die.typeId === 'TauntShield');
+  assert.ok(damagedShield.currentHealth < 1_000, 'the taunting shield should be attacked outside the attacker range');
+});
+
+test('lock selects the nearest target instead of board order', () => {
+  const locker = definition('Locker', {
+    attack: 1,
+    health: 1_000,
+    range: 6,
+    targetingMode: 'Nearest',
+    skills: [{
+      type: 'CombatStart',
+      title: 'Binding Chain',
+      description: '',
+      modifiers: { hasLock: true, numLocks: 1, lockRange: 6, lockSideTargeting: 'foes', lockDuration: 2 }
+    }]
+  });
+  const farTarget = definition('FarTarget', { attack: 1, health: 1_000 });
+  const nearTarget = definition('NearTarget', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([locker], [farTarget, nearTarget]);
+  const lockerDie = combat.state.dice.find((die) => die.typeId === 'Locker');
+  const farDie = combat.state.dice.find((die) => die.typeId === 'FarTarget');
+  const nearDie = combat.state.dice.find((die) => die.typeId === 'NearTarget');
+  lockerDie.gridPosition = { row: 1, col: 4 };
+  farDie.gridPosition = { row: 1, col: 2 };
+  nearDie.gridPosition = { row: 1, col: 0 };
+
+  const resolution = resolve(combat, catalog);
+  assert.equal(resolution.state.lockedBy[nearDie.instanceId], lockerDie.instanceId);
+  assert.equal(resolution.state.lockedBy[farDie.instanceId], undefined);
+});
+
+test('secondary splash damage can roll a global critical', () => {
+  const fire = definition('FireSplash', {
+    attack: 100,
+    health: 1_000,
+    range: 6,
+    skills: [{
+      type: 'Passive',
+      title: 'Splash',
+      description: '',
+      modifiers: { hasSplash: true, splashDamage: 50 }
+    }]
+  });
+  const primary = definition('SplashPrimary', { attack: 1, health: 1_000, range: 1 });
+  const victim = definition('SplashVictim', { attack: 1, health: 1_000, range: 1 });
+  let criticalSplash = false;
+
+  for (let index = 0; index < 400 && !criticalSplash; index += 1) {
+    const { combat, catalog } = setup([fire], [primary, victim]);
+    combat.state.dice.find((die) => die.typeId === 'FireSplash').gridPosition = { row: 1, col: 4 };
+    combat.state.dice.find((die) => die.typeId === 'SplashPrimary').gridPosition = { row: 1, col: 0 };
+    combat.state.dice.find((die) => die.typeId === 'SplashVictim').gridPosition = { row: 0, col: 0 };
+    const resolution = resolveWithSeed(combat, catalog, `splash-crit-${index}`);
+    criticalSplash = resolution.state.dice.find((die) => die.typeId === 'SplashVictim').currentHealth === 900;
+  }
+
+  assert.ok(criticalSplash, 'expected a splash roll to critical for at least one deterministic seed');
+});
+
+test('discharge counts an active berserk as a status stack', () => {
+  const discharge = definition('DischargeBerserk', {
+    attack: 10,
+    health: 1_000,
+    skills: [{
+      type: 'Passive',
+      title: 'Discharge',
+      description: '',
+      modifiers: { bonusDamagePerStatus: 1, berserkThresholdRate: 1, criticalChanceIncrease: -1 }
+    }]
+  });
+  const target = definition('DischargeTarget', { attack: 1, health: 1_000, range: 1 });
+  const run = (currentHealth) => {
+    const { combat, catalog } = setup([discharge], [target]);
+    combat.state.dice.find((die) => die.typeId === 'DischargeBerserk').currentHealth = currentHealth;
+    return resolve(combat, catalog).state.dice.find((die) => die.typeId === 'DischargeTarget').currentHealth;
+  };
+  const withoutBerserk = run(1_000);
+  const withBerserk = run(50);
+
+  assert.ok(withBerserk < withoutBerserk, 'active berserk should increase discharge damage');
+});
+
+test('discharge counts time aura statuses', () => {
+  const discharge = definition('DischargeTime', {
+    attack: 10,
+    health: 1_000,
+    range: 6,
+    skills: [{
+      type: 'Passive',
+      title: 'Discharge',
+      description: '',
+      modifiers: { bonusDamagePerStatus: 0.5, criticalChanceIncrease: -1 }
+    }]
+  });
+  const timeAlly = definition('TimeAlly', {
+    attack: 1,
+    health: 1_000,
+    range: 1,
+    skills: [{
+      type: 'Passive',
+      title: 'Temporal Acceleration',
+      description: '',
+      modifiers: { pipMatchAllyAttackDelta: 1 }
+    }]
+  });
+  const target = definition('TimeTarget', { attack: 1, health: 1_000, range: 1 });
+  let found = false;
+
+  for (let index = 0; index < 200 && !found; index += 1) {
+    const { combat, catalog } = setup([discharge, timeAlly], [target]);
+    combat.state.dice.find((die) => die.typeId === 'TimeAlly').gridPosition = { row: 0, col: 0 };
+    const resolution = resolveWithSeed(combat, catalog, `discharge-time-${index}`);
+    found = resolution.state.dice.find((die) => die.typeId === 'TimeTarget').currentHealth === 970;
+  }
+
+  assert.ok(found, 'time acceleration should grant discharge one extra status stack of damage');
+});
+
+test('discharge counts a directly applied positive acceleration status', () => {
+  const discharge = definition('DischargePositiveStatus', {
+    attack: 10,
+    health: 1_000,
+    skills: [{
+      type: 'Passive',
+      title: 'Discharge',
+      description: '',
+      modifiers: { bonusDamagePerStatus: 0.5, criticalChanceIncrease: -1 }
+    }]
+  });
+  const target = definition('DischargePositiveTarget', { attack: 1, health: 1_000, range: 1 });
+  const run = (acceleration) => {
+    const { combat, catalog } = setup([discharge], [target]);
+    const die = combat.state.dice.find((candidate) => candidate.typeId === 'DischargePositiveStatus');
+    if (acceleration) die.mana['status:acceleration'] = 1;
+    return resolve(combat, catalog).state.dice.find((candidate) => candidate.typeId === 'DischargePositiveTarget').currentHealth;
+  };
+
+  assert.equal(run(false), 990, 'base discharge deals its attack damage');
+  assert.equal(run(true), 985, 'a positive acceleration stack adds the per-status bonus');
+});
+
+test('equal-distance targets use grid tie-breaking for nearest and furthest', () => {
+  const run = (mode) => {
+    const attacker = definition('TieAttacker', { attack: 20, health: 1_000, range: 6, targetingMode: mode });
+    const high = definition('TieHigh', { attack: 1, health: 1_000, range: 1 });
+    const low = definition('TieLow', { attack: 1, health: 1_000, range: 1 });
+    const { combat, catalog } = setup([attacker], [high, low]);
+    combat.state.dice.find((die) => die.typeId === 'TieAttacker').gridPosition = { row: 1, col: 4 };
+    combat.state.dice.find((die) => die.typeId === 'TieHigh').gridPosition = { row: 2, col: 0 };
+    combat.state.dice.find((die) => die.typeId === 'TieLow').gridPosition = { row: 0, col: 0 };
+    const resolution = resolve(combat, catalog);
+    return {
+      high: resolution.state.dice.find((die) => die.typeId === 'TieHigh').currentHealth,
+      low: resolution.state.dice.find((die) => die.typeId === 'TieLow').currentHealth
+    };
+  };
+
+  const nearest = run('Nearest');
+  assert.equal(nearest.high, 1_000, 'nearest should use the lower grid row to break the tie');
+  assert.ok(nearest.low < 1_000);
+
+  const furthest = run('Furthest');
+  assert.ok(furthest.high < 1_000, 'furthest should use the higher grid row to break the tie');
+  assert.equal(furthest.low, 1_000);
+});
+
+test('server healing cannot select an ally across the board seam', () => {
+  const healer = definition('SeamHealer', {
+    attack: 1,
+    health: 100,
+    range: 6,
+    skills: [{
+      type: 'Active',
+      title: 'Seam Mend',
+      description: '',
+      manaNeeded: 1,
+      modifiers: { skillHealing: 20, onlyTargetsAllies: true }
+    }]
+  });
+  const ally = definition('SeamAlly', { attack: 1, health: 100, range: 1 });
+  const target = definition('SeamTarget', { attack: 1, health: 1_000, range: 1 });
+  const { combat, catalog } = setup([healer, ally], [target]);
+  const healerDie = combat.state.dice.find((die) => die.typeId === 'SeamHealer');
+  const allyDie = combat.state.dice.find((die) => die.typeId === 'SeamAlly');
+  const targetDie = combat.state.dice.find((die) => die.typeId === 'SeamTarget');
+  healerDie.currentHealth = 50;
+  healerDie.mana['Seam Mend:0'] = 1;
+  allyDie.currentHealth = 10;
+  allyDie.mana['infiltrated'] = 1;
+  allyDie.gridPosition = { row: 0, col: 4 };
+  targetDie.gridPosition = { row: 0, col: 0 };
+  targetDie.range = 1;
+
+  const resolution = resolve(combat, catalog);
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'SeamAlly').currentHealth, 10);
+  assert.ok(resolution.state.dice.find((die) => die.typeId === 'SeamHealer').currentHealth > 50);
+});
+
+test('server beams exclude infiltrators on the other board side', () => {
+  const beam = definition('SeamBeam', {
+    attack: 5,
+    health: 1_000,
+    range: 6,
+    skills: [{
+      type: 'Passive',
+      title: 'Seam Beam',
+      description: '',
+      modifiers: { hasBeam: true, beamDamage: 20 }
+    }]
+  });
+  const target = definition('SeamBeamTarget', { attack: 1, health: 1_000, range: 1 });
+  const line = definition('SeamBeamLine', { attack: 1, health: 1_000, range: 1 });
+  const infiltrator = definition('SeamBeamInfiltrator', {
+    attack: 1,
+    health: 1_000,
+    range: 5,
+    skills: [{ type: 'Passive', title: 'Elusive', description: '', modifiers: { avoidAttackChance: 1 } }]
+  });
+  const { combat, catalog } = setup([beam], [target, line, infiltrator]);
+  const beamDie = combat.state.dice.find((die) => die.typeId === 'SeamBeam');
+  const targetDie = combat.state.dice.find((die) => die.typeId === 'SeamBeamTarget');
+  const lineDie = combat.state.dice.find((die) => die.typeId === 'SeamBeamLine');
+  const infiltratorDie = combat.state.dice.find((die) => die.typeId === 'SeamBeamInfiltrator');
+  beamDie.gridPosition = { row: 1, col: 4 };
+  targetDie.gridPosition = { row: 1, col: 0 };
+  lineDie.gridPosition = { row: 0, col: 0 };
+  infiltratorDie.gridPosition = { row: 0, col: 0 };
+  infiltratorDie.mana['infiltrated'] = 1;
+
+  const resolution = resolve(combat, catalog);
+  assert.ok(resolution.state.dice.find((die) => die.typeId === 'SeamBeamTarget').currentHealth < 1_000);
+  assert.ok(resolution.state.dice.find((die) => die.typeId === 'SeamBeamLine').currentHealth < 1_000);
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'SeamBeamInfiltrator').currentHealth, 1_000);
+});
+
+test('Card Swarm active unleashes one orbiting-card hit per stack', () => {
+  const gambler = definition('Gambler', {
+    attack: 10,
+    health: 1_000,
+    skills: [
+      {
+        type: 'Passive',
+        title: 'Poker Face',
+        description: '',
+        modifiers: {
+          hasCardOrbit: true,
+          cardOrbitCount: 3,
+          cardOrbitDamageRate: 1.5,
+          criticalChanceIncrease: -1
+        }
+      },
+      { type: 'Active', title: 'Card Swarm', description: '', manaNeeded: 2, modifiers: { unleashCardOrbit: true } }
+    ]
+  });
+  const target = definition('Target', { attack: 1, health: 1_000 });
+  const spare = definition('Spare', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([gambler], [target, spare]);
+  const caster = combat.state.dice.find((die) => die.ownerId === 'player');
+  caster.mana['Card Swarm:1'] = 2;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const after = resolution.state.dice.find((die) => die.typeId === 'Target');
+  const spareAfter = resolution.state.dice.find((die) => die.typeId === 'Spare');
+
+  assert.equal(after.currentHealth + spareAfter.currentHealth, 1_955, 'three cards at 150% of 10 attack land together');
+  assert.ok(
+    (after.currentHealth === 955 && spareAfter.currentHealth === 1_000)
+    || (after.currentHealth === 1_000 && spareAfter.currentHealth === 955),
+    'all cards stay locked to one target'
+  );
+  assert.equal(caster.mana['Card Swarm:1'], 0, 'the active spends its mana');
+  assert.ok(resolution.events.some((event) => event.kind === 'skill' && event.text.includes('unleashes 3 orbiting cards')));
+});
+
+test('Card Swarm locks cards to one target and Rapid Fire adds a card hit', () => {
+  const gambler = definition('RapidGambler', {
+    attack: 10,
+    health: 1_000,
+    skills: [
+      {
+        type: 'Passive',
+        title: 'Poker Face',
+        description: '',
+        modifiers: {
+          hasCardOrbit: true,
+          cardOrbitCount: 3,
+          cardOrbitDamageRate: 1.5,
+          rapidFireIncrease: 1,
+          criticalChanceIncrease: -1
+        }
+      },
+      { type: 'Active', title: 'Card Swarm', description: '', manaNeeded: 2, modifiers: { unleashCardOrbit: true } }
+    ]
+  });
+  const target = definition('Target', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([gambler], [target]);
+  combat.state.dice.find((die) => die.ownerId === 'player').mana['Card Swarm:1'] = 2;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'Target').currentHealth, 940);
+  assert.ok(resolution.events.some((event) => event.text.includes('unleashes 4 orbiting cards')));
+});
+
+test('Card Swarm heals with heal-on-attack and Rapid Fire', () => {
+  const gambler = definition('HealingGambler', {
+    attack: 10,
+    health: 1_000,
+    skills: [
+      {
+        type: 'Passive',
+        title: 'Poker Face',
+        description: '',
+        modifiers: {
+          hasCardOrbit: true,
+          cardOrbitCount: 3,
+          cardOrbitDamageRate: 1.5,
+          rapidFireIncrease: 1,
+          healOnAttack: true
+        }
+      },
+      { type: 'Active', title: 'Card Swarm', description: '', manaNeeded: 2, modifiers: { unleashCardOrbit: true } }
+    ]
+  });
+  const ally = definition('Wounded', { attack: 1, health: 860, range: 1 });
+  const target = definition('Target', { attack: 1, health: 1_000, range: 1 });
+  const { combat, catalog } = setup([gambler, ally], [target]);
+  const caster = combat.state.dice.find((die) => die.typeId === 'HealingGambler');
+  const allyDie = combat.state.dice.find((die) => die.typeId === 'Wounded');
+  caster.mana['Card Swarm:1'] = 2;
+  allyDie.currentHealth = 800;
+  allyDie.pips = 0;
+  combat.state.dice.find((die) => die.typeId === 'Target').pips = 0;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'Wounded').currentHealth, 860);
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'Target').currentHealth, 1_000);
+  assert.ok(resolution.events.some((event) => event.kind === 'skill' && event.text.includes('mends')));
+});
+
+test('Scope shot replaces the basic attack only when the die carries a scope mark', () => {
+  const sniper = definition('Sniper', {
+    attack: 10,
+    health: 1_000,
+    skills: [{
+      type: 'Passive',
+      title: 'Marked In',
+      description: '',
+      modifiers: {
+        hasScope: true,
+        scopeChance: 1,
+        scopeDamageMult: 10,
+        criticalChanceIncrease: -1
+      }
+    }]
+  });
+  const marked = setup([sniper], [definition('Target', { attack: 1, health: 1_000 })]);
+  marked.combat.state.dice.find((die) => die.ownerId === 'player').mana['scopeMarked'] = 1;
+  const markedResolution = resolve(marked.combat, marked.catalog, { ...rules, turnLimit: 1 });
+  assert.equal(markedResolution.state.dice.find((die) => die.typeId === 'Target').currentHealth, 900);
+  assert.ok(markedResolution.events.some((event) => event.kind === 'attack' && event.text.includes('scope shot')));
+
+  const unmarked = setup([sniper], [definition('Target', { attack: 1, health: 1_000 })]);
+  const unmarkedResolution = resolve(unmarked.combat, unmarked.catalog, { ...rules, turnLimit: 1 });
+  assert.equal(unmarkedResolution.state.dice.find((die) => die.typeId === 'Target').currentHealth, 990);
+  assert.ok(!unmarkedResolution.events.some((event) => event.text.includes('scope shot')));
+});
+
+test('Scope keeps the basic damage pipeline bonuses on the server', () => {
+  const sniper = definition('ScopeBonusSniper', {
+    attack: 10,
+    health: 1_000,
+    skills: [{
+      type: 'Passive',
+      title: 'Marked In',
+      description: '',
+      modifiers: {
+        hasScope: true,
+        scopeChance: 1,
+        scopeDamageMult: 10,
+        lowHpThresholdRate: 0.75,
+        lowHpDamageBonusRate: 0.5,
+        numAttacksBoosted: 1,
+        numAttacksDamageMult: 2,
+        criticalChanceIncrease: -1
+      }
+    }]
+  });
+  const target = definition('WoundedTarget', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([sniper], [target]);
+  const sniperDie = combat.state.dice.find((die) => die.typeId === 'ScopeBonusSniper');
+  const targetDie = combat.state.dice.find((die) => die.typeId === 'WoundedTarget');
+  sniperDie.mana['scopeMarked'] = 1;
+  sniperDie.mana['killDamageBonus'] = 5;
+  sniperDie.boostedAttacks = 1;
+  sniperDie.mana['boostedAttackMultiplier'] = 2;
+  targetDie.currentHealth = 500;
+  targetDie.pips = 0;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'WoundedTarget').currentHealth, 50);
+  assert.equal(sniperDie.boostedAttacks, 0, 'the scope volley consumes one execution-rhythm boost');
+});
+
+test('a multi-projectile scope volley applies once and keeps proportional damage outside the scope multiplier', () => {
+  const sniper = definition('ScopeVolleySniper', {
+    attack: 7,
+    health: 1_000,
+    range: 6,
+    skills: [{
+      type: 'Passive',
+      title: 'Marked In',
+      description: '',
+      modifiers: {
+        hasScope: true,
+        scopeChance: 1,
+        scopeDamageMult: 1,
+        projectileCount: 2,
+        targetCurrentHpBonusRate: 0.1,
+        criticalChanceIncrease: -1
+      }
+    }]
+  });
+  const target = definition('ScopeVolleyTarget', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([sniper], [target]);
+  const sniperDie = combat.state.dice.find((die) => die.typeId === 'ScopeVolleySniper');
+  const targetDie = combat.state.dice.find((die) => die.typeId === 'ScopeVolleyTarget');
+  sniperDie.mana['scopeMarked'] = 1;
+  targetDie.pips = 0;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+
+  // Per shot: 7 attack + 100 current-HP bonus. Three shots: 321 total, not a single hit at 10x.
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'ScopeVolleyTarget').currentHealth, 679);
+  const scopeEvent = resolution.events.find((event) => event.kind === 'attack' && event.text.includes('scope shots'));
+  assert.ok(scopeEvent);
+  assert.equal(scopeEvent.amount, 321);
+});
+
+test('Scope shots heal when heal-on-attack is active', () => {
+  const healer = definition('ScopeHealer', {
+    attack: 10,
+    health: 1_000,
+    skills: [{
+      type: 'Passive',
+      title: 'Marked In',
+      description: '',
+      modifiers: {
+        hasScope: true,
+        scopeChance: 1,
+        scopeDamageMult: 10,
+        healOnAttack: true,
+        criticalChanceIncrease: -1
+      }
+    }]
+  });
+  const ally = definition('Wounded', { attack: 1, health: 1_000, range: 1 });
+  const target = definition('Target', { attack: 1, health: 1_000, range: 1 });
+  const { combat, catalog } = setup([healer, ally], [target]);
+  const healerDie = combat.state.dice.find((die) => die.typeId === 'ScopeHealer');
+  const allyDie = combat.state.dice.find((die) => die.typeId === 'Wounded');
+  healerDie.mana['scopeMarked'] = 1;
+  allyDie.currentHealth = 900;
+  allyDie.pips = 0;
+  combat.state.dice.find((die) => die.typeId === 'Target').pips = 0;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'Wounded').currentHealth, 1_000);
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'Target').currentHealth, 1_000);
+  assert.ok(resolution.events.some((event) => event.kind === 'attack' && event.text.includes('mends') && event.text.includes('health')));
+});
+
+test('Scope shots override the basic target with the strongest foe', () => {
+  const sniper = definition('Sniper', {
+    attack: 10,
+    health: 1_000,
+    range: 6,
+    skills: [{
+      type: 'Passive',
+      title: 'Marked In',
+      description: '',
+      modifiers: { hasScope: true, scopeChance: 1, scopeDamageMult: 10, rapidFireIncrease: 1, criticalChanceIncrease: -1 }
+    }]
+  });
+  const weak = definition('Weak', { attack: 1, health: 500, range: 1 });
+  const strong = definition('Strong', { attack: 1, health: 1_000, range: 1 });
+  const { combat, catalog } = setup([sniper], [weak, strong]);
+  const sniperDie = combat.state.dice.find((die) => die.typeId === 'Sniper');
+  const weakDie = combat.state.dice.find((die) => die.typeId === 'Weak');
+  const strongDie = combat.state.dice.find((die) => die.typeId === 'Strong');
+  sniperDie.mana['scopeMarked'] = 1;
+  weakDie.gridPosition = { row: 1, col: 3 };
+  strongDie.gridPosition = { row: 0, col: 0 };
+  weakDie.pips = 0;
+  strongDie.pips = 0;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'Strong').currentHealth, 800);
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'Weak').currentHealth, 500);
+});
+
+test('Holy Sword replaces the basic attack with proportional damage', () => {
+  const swordsman = definition('Swordsman', {
+    attack: 10,
+    health: 1_000,
+    skills: [{
+      type: 'Passive',
+      title: 'Holy Sword',
+      description: '',
+      modifiers: {
+        hasHolySword: true,
+        holySwordChance: 1,
+        holySwordProportionalAmount: 0.08,
+        holySwordProportionalType: 'current',
+        criticalChanceIncrease: -1
+      }
+    }]
+  });
+  const target = definition('Target', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([swordsman], [target]);
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const after = resolution.state.dice.find((die) => die.typeId === 'Target');
+
+  assert.equal(after.currentHealth, 920);
+  assert.ok(resolution.events.some((event) => event.kind === 'attack' && event.text.includes('Holy Sword')));
+  assert.ok(!resolution.events.some((event) => event.kind === 'attack' && event.text.includes('Swordsman attacks')));
+});
+
+test('Holy Sword proportional damage cannot crit', () => {
+  const swordsman = definition('CriticalSwordsman', {
+    attack: 10,
+    health: 1_000,
+    skills: [{
+      type: 'Passive',
+      title: 'Holy Sword',
+      description: '',
+      modifiers: {
+        hasHolySword: true,
+        holySwordChance: 1,
+        holySwordProportionalAmount: 0.08,
+        holySwordProportionalType: 'current',
+        criticalChanceIncrease: 1,
+        criticalDamageIncrease: 1
+      }
+    }]
+  });
+  const target = definition('Target', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([swordsman], [target]);
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  assert.equal(resolution.state.dice.find((die) => die.typeId === 'Target').currentHealth, 920);
+});
+
+test('Holy Sword repeats per projectile and reduces boss damage', () => {
+  const swordsman = definition('MultiSwordsman', {
+    attack: 10,
+    health: 1_000,
+    skills: [{
+      type: 'Passive',
+      title: 'Holy Sword',
+      description: '',
+      modifiers: {
+        hasHolySword: true,
+        holySwordChance: 1,
+        holySwordProportionalAmount: 0.08,
+        holySwordProportionalType: 'current',
+        rapidFireIncrease: 2,
+        criticalChanceIncrease: -1
+      }
+    }]
+  });
+  const target = definition('Target', { attack: 1, health: 1_000 });
+  const boss = definition('BossTarget', { attack: 1, health: 1_000, isBoss: true });
+  const first = setup([swordsman], [target]);
+  const firstResolution = resolve(first.combat, first.catalog, { ...rules, turnLimit: 1 });
+  assert.equal(firstResolution.state.dice.find((die) => die.typeId === 'Target').currentHealth, 760);
+
+  const bossSetup = setup([swordsman], [boss]);
+  const bossResolution = resolve(bossSetup.combat, bossSetup.catalog, { ...rules, turnLimit: 1 });
+  assert.equal(bossResolution.state.dice.find((die) => die.typeId === 'BossTarget').currentHealth, 940);
+});
+
+test('Holy Sword falls back to the basic attack when its chance does not proc', () => {
+  const swordsman = definition('FallbackSwordsman', {
+    attack: 10,
+    health: 1_000,
+    skills: [{
+      type: 'Passive',
+      title: 'Holy Sword',
+      description: '',
+      modifiers: {
+        hasHolySword: true,
+        holySwordChance: 0,
+        holySwordProportionalAmount: 0.08,
+        criticalChanceIncrease: -1
+      }
+    }]
+  });
+  const target = definition('Target', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([swordsman], [target]);
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const after = resolution.state.dice.find((die) => die.typeId === 'Target');
+
+  assert.equal(after.currentHealth, 990);
+  assert.ok(!resolution.events.some((event) => event.text.includes('Holy Sword')));
+});
+
+test('Holy Sword heals the injured ally when heal-on-attack is active', () => {
+  const swordsman = definition('HealingSwordsman', {
+    attack: 10,
+    health: 1_000,
+    skills: [{
+      type: 'Passive',
+      title: 'Holy Sword',
+      description: '',
+      modifiers: {
+        hasHolySword: true,
+        holySwordChance: 1,
+        holySwordProportionalAmount: 0.08,
+        holySwordProportionalType: 'max',
+        healOnAttack: true,
+        criticalChanceIncrease: -1
+      }
+    }]
+  });
+  const ally = definition('Wounded', { attack: 1, health: 1_000 });
+  const target = definition('Target', { attack: 1, health: 1_000 });
+  const { combat, catalog } = setup([swordsman, ally], [target]);
+  combat.state.dice.find((die) => die.typeId === 'Wounded').currentHealth = 420;
+  const enemy = combat.state.dice.find((die) => die.typeId === 'Target');
+  enemy.pips = 0;
+
+  const resolution = resolve(combat, catalog, { ...rules, turnLimit: 1 });
+  const healed = resolution.state.dice.find((die) => die.typeId === 'Wounded');
+
+  assert.equal(healed.currentHealth, 500, 'the 8% max-health heal fills exactly the missing 80 health');
+  assert.ok(resolution.events.some((event) => event.kind === 'attack' && event.text.includes('with a Holy Sword')));
 });

@@ -216,4 +216,19 @@ test('server Combanity combo matching is exact like the client', () => {
   assert.deepEqual(getCombanityCombo([1, 1, 1, 1, 1, 1]), {
     multiplier: 1, reduction: 0, label: 'Classic'
   });
+  assert.deepEqual(getCombanityCombo([7, 7, 8, 8, 9]), {
+    multiplier: 1.5, reduction: 0, label: 'Two Pair'
+  });
+  assert.deepEqual(getCombanityCombo([7, 8, 9, 10, 11]), {
+    multiplier: 2, reduction: 0.25, label: 'Large Straight'
+  });
+  assert.deepEqual(getCombanityCombo([7, 8, 9, 10, 11, 12]), {
+    multiplier: 2, reduction: 0.25, label: 'Large Straight'
+  });
+  assert.deepEqual(getCombanityCombo([7, 8, 9, 10, 12, 13]), {
+    multiplier: 1.5, reduction: 0.2, label: 'Small Straight'
+  });
+  assert.deepEqual(getCombanityCombo([9, 9, 9, 9, 9]), {
+    multiplier: 6, reduction: 1, label: 'Five-of-a-kind'
+  });
 });

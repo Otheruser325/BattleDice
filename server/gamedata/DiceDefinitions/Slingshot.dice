@@ -1,7 +1,7 @@
 {
   "typeId": "Slingshot",
   "title": "Slingshot Dice",
-  "attack": 32,
+  "attack": 30,
   "health": 450,
   "range": 6,
   "rarity": "Rare",

@@ -7,6 +7,7 @@
   "footprint": 1,
   "rarity": "Common",
   "skills": [],
+  "isMinion": true,
   "accent": "#ff8a3d",
   "targetingMode": "Nearest"
 }

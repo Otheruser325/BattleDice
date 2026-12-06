@@ -65,6 +65,10 @@ export class DebugManager {
     this.log('Debug', nextEnabled ? 'Debug logging enabled.' : 'Debug logging disabled.');
   }
 
+  static isEnabled(): boolean {
+    return this.enabled;
+  }
+
   static scope(namespace: string) {
     return {
       log: (...details: unknown[]) => this.log(namespace, ...details),

@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
-import type { DungeonIntroConfig } from '../systems/DungeonIntros';
-import { scaleAnimationDuration } from '../systems/CombatPacing';
+import type { DungeonIntroConfig } from '../systems/dungeon/DungeonIntros';
+import { scaleAnimationDuration } from '../systems/combat/CombatPacing.ts';
 
 type FadeTarget = Phaser.GameObjects.GameObject & Phaser.GameObjects.Components.AlphaSingle;
 
@@ -68,6 +68,7 @@ export class AnimationManager {
     const liveDice = diceSprites.filter((die) => isRenderable(die));
     if (!scene.sys.isActive() || liveDice.length === 0) return;
 
+    scene.tweens.killTweensOf(liveDice);
     liveDice.forEach((die) => {
       die.setVisible(true);
       die.setScale(1);

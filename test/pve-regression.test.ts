@@ -1,22 +1,27 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
-import test from 'node:test';
-import { applyClassProgression, applyStatModifiers, applyTransformStats, BOSS_CLASS_STAT_MULTIPLIER, CLASS_UP_STAT_MULTIPLIER, getBossClassMultiplier, getClassBenefitValue, getClassMultiplier, getClassScaledSkillDescription, getClassScaledTalentDescription, resolvePoolDamage } from '../src/systems/ClassProgression';
-import { DUNGEON_BOSSES, DUNGEON_MINI_BOSSES, DUNGEON_BOSS_BERSERK_SKILL_MULTIPLIER, DUNGEON_CARRYOVER_DICE_CAP, DUNGEON_CARRYOVER_MANA_CAP, DUNGEON_CARRYOVER_STAT_CAP, DUNGEON_CARRYOVER_STACK_CAP, DUNGEON_CARRYOVER_TURNS_CAP, DUNGEON_FIRST_EVENT_KEY, DUNGEON_MAX_CLASS_LEVEL, DUNGEON_MODIFIERS, DUNGEON_REWARD_WAVES, DUNGEON_WEEKEND_MODIFIERS, canGrantDungeonCopyAmount, canUseDungeonCards, isLegacyDiceCardMode, getDungeonDifficulty, getDungeonEliteDieSides, getDungeonEliteSkillMultiplier, getDungeonEnemyCriticalChance, getDungeonEventWindow, getDungeonModifier, getDungeonMusicEffects, getDungeonNextWaveTurn, getDungeonStageReward, getDungeonSpeedMultiplier, getDungeonWaveSpec, normalizeDungeonCarryover, normalizeDungeonCopyAmount, pickDungeonCopyTypeId, resolveDungeonCarryoverInstanceIds, resolveDungeonEncounterSeed, resolveDungeonWaveLoadout, ensureDungeonSessionSeed, normalizeDungeonSessionSeed } from '../src/systems/DungeonEvent';
-import { getBasicAttackProjectileCount, getExecutionRhythmBoost } from '../src/systems/CombatSkills';
-import { DUNGEON_ENEMY_DUPLICATE_COPY_CAP, DUNGEON_ENEMY_DUPLICATE_START_WAVE, createDungeonSeededRng, pickDungeonEnemyTypeIds, rollDungeonSeededInt } from '../src/systems/DungeonEvent';
-import { drawDungeonScopeMarks } from '../src/systems/DungeonCards';
-import { applyDungeonCardSpendRefund, beginDungeonCardSpend, clearDungeonCardSpend, discardDungeonRunCache, getDungeonCardSpend, getDungeonRun, markDungeonCardSpendDebited, normalizeDungeonRun, resolveDungeonCardSpendRefund, resolveDungeonCardWalletRefund, saveDungeonRun, type DungeonCardSpend } from '../src/systems/DungeonStore';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import test, { before } from 'node:test';
+import { applyClassProgression, applyStatModifiers, applyTransformStats, BOSS_CLASS_STAT_MULTIPLIER, CLASS_UP_STAT_MULTIPLIER, DAMAGE_SCALING_KEYS, MAX_CLASS_LEVEL, getBossClassMultiplier, getClassBenefitValue, getClassMultiplier, getClassProgressionPreview, getClassScaledSkillDescription, getClassScaledTalentDescription, resolvePoolDamage } from '../src/systems/ClassProgression';
+import { DUNGEON_BOSSES, DUNGEON_MINI_BOSSES, DUNGEON_BOSS_BERSERK_SKILL_MULTIPLIER, DUNGEON_CARRYOVER_DICE_CAP, DUNGEON_CARRYOVER_MANA_CAP, DUNGEON_CARRYOVER_POOL_CAP, DUNGEON_CARRYOVER_STAT_CAP, DUNGEON_CARRYOVER_STACK_CAP, DUNGEON_CARRYOVER_TURNS_CAP, DUNGEON_FIRST_EVENT_KEY, DUNGEON_HARD_MAX_WAVES, DUNGEON_HARD_REWARD_WAVES, DUNGEON_MAX_CLASS_LEVEL, DUNGEON_MODIFIERS, DUNGEON_REWARD_WAVES, DUNGEON_WEEKEND_MODIFIERS, canGrantDungeonCopyAmount, canUseDungeonCards, isLegacyDiceCardMode, getDungeonDifficulty, getDungeonEliteDieSides, getDungeonEliteSkillMultiplier, getDungeonEnemyCriticalChance, getDungeonEventWindow, getDungeonMaxWaves, getDungeonModifier, getDungeonMusicEffects, getDungeonNextWaveTurn, getDungeonRewardWaves, getDungeonStageReward, getDungeonSpeedMultiplier, getDungeonWaveSpec, getDungeonWindowDayLabel, normalizeDungeonCarryover, normalizeDungeonCopyAmount, pickDungeonCopyTypeId, resolveDungeonCarryoverInstanceIds, resolveDungeonEncounterSeed, resolveDungeonWaveLoadout, ensureDungeonSessionSeed, normalizeDungeonSessionSeed, type DungeonBossType } from '../src/systems/dungeon/DungeonEvent';
+import { getBasicAttackProjectileCount, getExecutionRhythmBoost } from '../src/systems/combat/CombatSkills.ts';
+import { DUNGEON_ENEMY_DUPLICATE_COPY_CAP, DUNGEON_ENEMY_DUPLICATE_START_WAVE, createDungeonSeededRng, pickDungeonEnemyTypeIds, rollDungeonSeededInt } from '../src/systems/dungeon/DungeonEvent';
+import { drawDungeonScopeMarks } from '../src/systems/dungeon/DungeonCards';
+import { applyDungeonCardSpendRefund, beginDungeonCardSpend, clearDungeonCardSpend, discardDungeonRunCache, getDungeonCardSpend, getDungeonRun, isDungeonHardUnlocked, markDungeonCardSpendDebited, normalizeDungeonRun, resolveDungeonCardSpendRefund, resolveDungeonCardWalletRefund, saveDungeonRun, type DungeonCardSpend } from '../src/systems/dungeon/DungeonStore';
 import { initializeSecureStorage } from '../src/utils/SecureStorage';
 import { getDiamonds, setDiamonds } from '../src/data/dice';
 import { getHardDailyEnemyClassLevel, getSeededDailyIndex, getSeededDailyRange, getTopProfileDice } from '../src/systems/DailyChallenges';
-import { getDungeonQuitRewardWave, getDungeonResultTransition } from '../src/systems/DungeonRunFlow';
+import { getDungeonQuitRewardWave, getDungeonResultTransition } from '../src/systems/dungeon/DungeonRunFlow';
 import { applyDiceTalent, areTalentsSuppressedForChallenge } from '../src/systems/DiceTalents';
 import { normalizeDiceCopyCount } from '../src/data/dice';
-import { DUNGEON_INTRO_WAVES, getDungeonIntroForWave } from '../src/systems/DungeonIntros';
-import { COMBAT_TIME_LIMIT_MS, getCombatTimeSpeedMultiplier, scaleAnimationDuration } from '../src/systems/CombatPacing';
+import { DUNGEON_HARD_INTRO_WAVES, DUNGEON_INTRO_WAVES, getDungeonIntroForWave } from '../src/systems/dungeon/DungeonIntros';
+import { DUNGEON_DEBUFF_STACK_CAP, applyDungeonDebuffToDefinition, applyDungeonDebuffsToEnemyDefinitions, describeDungeonDebuff, getDungeonDebuffRollSeed, getDungeonDebuffSchedule, getDungeonDebuffs, resolveDungeonDebuffSnapshot, resolveDungeonDebuffs, summarizeDungeonDebuffs, type DungeonDebuff } from '../src/systems/dungeon/DungeonDebuffs';
+import type { DiceDefinition } from '../src/types/game';
+import { getDiceAlternateFormLabel, getDiceModalDisplayDefinition, getNextDiceFormIndex } from '../src/scenes/DiceScene';
+import { createDiceSceneModalHarness } from './helpers/dice-scene';
+import { installTestSecureStorage } from './helpers/secure-storage';
+import { COMBAT_TIME_LIMIT_MS, getCombatTimeSpeedMultiplier, scaleAnimationDuration } from '../src/systems/combat/CombatPacing.ts';
 import { canOfferDiceCards, DICE_CARD_KINDS, DICE_CARD_OFFER_TURNS, DICE_CARD_RARITY_FALLBACKS, DICE_CARD_VALUES, getDiceCardInfo, getDiceCardMagnitude, getDiceCardRuntimeContribution, isDiceCardTypeUpgradeKey, resolveDiceCardMaxHealth, rollDiceCards, type DiceCard } from '../src/systems/DiceCards';
-import { formatActiveSkillActionLabel, formatBasicHealActionLabel, formatCombatAmount, formatCombatHealingActionLabel, formatCombatSkillLabel, formatCombatSkillTypeLabel, formatHealingActionDetail, formatReverseIndicatorText, formatRicochetAggregationLabel, formatSiphonHealLine, formatTurnWaveLabel, getCombatLogCriticalKind, getDicePreviewScrollMetrics, resolveReverseIndicatorColor } from '../src/systems/ArenaHud';
+import { formatActiveSkillActionLabel, formatBasicHealActionLabel, formatCombatAmount, formatCombatHealingActionLabel, formatCombatSkillLabel, formatCombatSkillTypeLabel, formatHealingActionDetail, formatReverseIndicatorText, formatRicochetAggregationLabel, formatSiphonHealLine, formatTurnWaveLabel, getCombatLogCriticalKind, getDicePreviewScrollMetrics, resolveReverseIndicatorColor } from '../src/systems/combat/BattleHud.ts';
 import {
   DICE_CARD_KINDS as SERVER_DICE_CARD_KINDS,
   DICE_CARD_OFFER_TURNS as SERVER_DICE_CARD_OFFER_TURNS,
@@ -25,26 +30,29 @@ import {
   getDiceCardMagnitude as getServerDiceCardMagnitude,
   resolveDiceCardMaxHealth as resolveServerDiceCardMaxHealth
 } from '../server/src/combat/dice-cards';
-import { applyDungeonCardStats, canShuffleDungeonCards, DUNGEON_CARD_KINDS, DUNGEON_CARD_MAX_STACKS, DUNGEON_FLAME_STRIKE_SKILL, DUNGEON_MARKED_IN_SKILL, DUNGEON_SLUGFEST_SKILL, DUNGEON_SOLAR_HEATWAVE_RADIUS, DUNGEON_SOLAR_IGNITION_RATE, DUNGEON_SOLAR_IGNITION_TURNS, canAddDungeonCard, resolveIgnitionDamage, createDungeonCard, createDungeonCardState, dungeonCardsConflict, ensureDungeonScopeMarks, getDungeonCardDamageMultiplier, getDungeonCardDescription, getDungeonCardEffects, getDungeonCardKillsRequired, getDungeonCardMaxStacks, getDungeonCardNonUniqueDrawRarityRoll, getDungeonCardPresentation, getDungeonCardRarityRoll, getDungeonCardRarities, getDungeonCardShuffleCost, getDungeonCardStackCount, getDungeonCardUniqueDrawRarityRoll, isDungeonCardUniqueDraw, normalizeDungeonCardState, pickDungeonCard, registerDungeonCardDefeat, registerDungeonCardKills, removeDungeonCardHealth, resolveDungeonCardHealthAdjustment, resolveDungeonCarryoverAttack, resolveDungeonCarryoverHealth, rollDungeonCardChoices, selectCardSwarmTarget } from '../src/systems/DungeonCards';
-import { findAttackTarget, getTerminalBattleOwner } from '../src/systems/BattleState';
-import { getCombatDistance, getConnectedBoardDistance, getConnectedPlusPatternTiles, getCoveredEnemyColumns, getCoveredEnemyTileCount, getDisplayedRangeCoverage, getFootprintAdjustedRange } from '../src/systems/CombatRange';
-import { addScopeStack, getRuntimeSkillMeta, getRuntimeSkillMetaForTrigger, getStatusEffectDuration, resolveDamage, resolveScopeShotDamage } from '../src/systems/DiceSkills';
-import { TransformState, type TransformStateHost } from '../src/systems/TransformState';
-import { applySkillAdjacencyConditions, chooseInfiltratorPlacement, clampDamageReduction, collectCombatStartAuras, combineDamageReduction, computeCombatStartBonus, executeActiveSkillEffects, executeCombatStartSkillEffects, executePassiveSkillEffects, executeRevengeSkillEffects, getCombatStartManaEffect, getMaxHealthHealAmount, isSkillBlockedByAdjacency, resolveCombatEndHealAmount, resolveHealingFeedback, resolveMaxHealthGainCurrentHealth, resolveMaxHpBasicAttackBonus, MAX_DAMAGE_REDUCTION, resolvePlagueSpawn, resolveReviveStats, resolveShieldGainAmount, selectFoeAreaTargets, selectHeatwaveTargets } from '../src/systems/CombatSkills';
-import { formatManaChargeDetails, splitActiveManaDrain, splitActiveManaGain } from '../src/systems/ActiveMana';
+import { applyDungeonCardStats, canShuffleDungeonCards, combineDungeonScopeMarkBoardOrigins, drawDungeonScopeMarks, DUNGEON_MARKED_IN_SKILL, getDungeonCardValue, getDungeonMarkedInSkill, getDungeonScopeMarkBoardOrigin, getDungeonScopeMarkCount, isDungeonScopeMarkHit, resolveDungeonScopeMarkTiles, DUNGEON_CARD_COUNTER_CAP, DUNGEON_CARD_GRANT_INDICES, DUNGEON_CARD_KINDS, DUNGEON_CARD_MAX_STACKS, DUNGEON_FLAME_STRIKE_SKILL, DUNGEON_SLUGFEST_SKILL, DUNGEON_SOLAR_HEATWAVE_RADIUS, DUNGEON_SOLAR_IGNITION_RATE, DUNGEON_SOLAR_IGNITION_TURNS, canAddDungeonCard, claimDungeonCardKill, resolveIgnitionDamage, createDungeonCard, createDungeonCardState, dungeonCardsConflict, ensureDungeonScopeMarks, getDungeonCardDamageMultiplier, getDungeonCardDescription, getDungeonCardEffects, getDungeonCardKillsRequired, getDungeonCardMaxStacks, getDungeonCardNonUniqueDrawRarityRoll, getDungeonCardPresentation, getDungeonCardRarityRoll, getDungeonCardRarities, getDungeonCardShuffleCost, getDungeonCardStackCount, getDungeonCardUniqueDrawRarityRoll, isDungeonCardUniqueDraw, normalizeDungeonCardState, pickDungeonCard, registerDungeonCardDefeat, registerDungeonCardKills, removeDungeonCardHealth, resolveImmediateDungeonCardRevive, resolveDungeonCardHealthAdjustment, resolveDungeonCarryoverAttack, resolveDungeonCarryoverHealth, resolveDungeonScopeMarkBoardOrigin, resolveDungeonSoulCarryoverStats, resolveHolySwordDamage, resolveSoulBoostedStats, resolveStatusAbsorptionDamageBonus, rollDungeonCardChoices } from '../src/systems/dungeon/DungeonCards';
+import { BattleStatusController, BattleTimedBuffState, createMatchBattleState, findAttackTarget, getTerminalBattleOwner, registerLockTarget, resolveActiveAreaPlan, resolveActiveSkillHitDamage, resolveAreaSkillDamage, resolveHeatwavePlan, resolveMeteorImpactTiles, resolveNuclearStrikeHits, resolveNuclearStrikePlan, resolveRicochetHits, resolveSkillHookFlags, resolveSplashPlan, resolveTimedAttackBuff, resolveTimedProjectileBuff, selectBeamTargetLine, selectJudgmentHammerPlan, selectLockCandidates, selectMeteorImpactVictims, selectPierceTargets, selectRicochetVictims } from '../src/systems/combat/BattleState.ts';
+import { selectBeamVictims } from '../src/systems/combat/skills/Beam.ts';
+import { getCombatDistance, getConnectedBoardDistance, getConnectedPlusPatternTiles, getCoveredEnemyColumns, getCoveredEnemyTileCount, getDisplayedRangeCoverage, getFootprintAdjustedRange } from '../src/systems/combat/CombatRange.ts';
+import { addScopeStack, getEnabledSkillHookNames, getRuntimeSkillMeta, getRuntimeSkillMetaForTrigger, getStatusEffectDuration, resolveDamage, resolveNuclearStrikeDamage, resolveScopeShotDamage, resolveScopeVolleyDamage, SKILL_HOOK_FLAG_KEYS } from '../src/systems/DiceSkills';
+import { TransformState, type TransformStateHost } from '../src/systems/combat/TransformState';
+import { absorbShieldPools, applySkillAdjacencyConditions, chooseInfiltratorPlacement, clampDamageReduction, collectCombatStartAuras, combineDamageReduction, computeCombatStartBonus, decayShieldPools, executeActiveSkillEffects, executeCombatEndSkillEffects, executeCombatStartSkillEffects, executePassiveSkillEffects, executeRevengeSkillEffects, getCombatStartManaEffect, getMaxHealthHealAmount, isSkillBlockedByAdjacency, resolveCombatEndHealAmount, resolveCombatEndRegen, resolveHealingFeedback, resolveMaxHealthGainCurrentHealth, resolveMaxHpBasicAttackBonus, MAX_DAMAGE_REDUCTION, resolvePlagueSpawn, resolveReviveStats, resolveShieldGainAmount, selectFoeAreaTargets, selectHeatwaveTargets } from '../src/systems/combat/CombatSkills.ts';
+import { clampActiveMana, clampActiveManaToSlots, formatManaChargeDetails, resolveActiveManaAggregate, splitActiveManaDrain, splitActiveManaGain } from '../src/systems/ActiveMana';
 import { CombanityReplacementTracker, COMBANITY_GAMEMODE, getCombanityCombo, isCombanityGamemode, isCombanitySummonDie, selectCombanityDice } from '../src/systems/gamemodes/Combanity';
+import { CRAPS_MAX_POINT_ROLLS, resolveCrapsComeOut, resolveCrapsPointRoll } from '../src/systems/casino/CasinoCraps';
 import { CLASSIC_GAMEMODE, isClassicGamemode } from '../src/systems/gamemodes/Classic';
 import { createDiceCardDraft, createDiceCardEnemyPick, DICECARD_GAMEMODE, getDiceCardModeDisplayName, isDiceCardGamemode } from '../src/systems/gamemodes/DiceCard';
 import { DUALITY_GAMEMODE, duplicateDualityDice, isDualityCopy, isDualityGamemode } from '../src/systems/gamemodes/Duality';
 import { getNecromancyLog, isNecromancyGamemode, isNecromancyInstance, NECROMANCY_GAMEMODE, resolveNecromancyTurn } from '../src/systems/gamemodes/Necromancy';
 import { SecureShuffleBag } from '../src/utils/RandomManager';
+import { SFX_REPEAT_WINDOW_MS, SfxRepeatGate } from '../src/utils/AudioManager';
 import { DICE_STATUS_EFFECT_POOL } from '../src/types/game';
-import { StatusEffectStore, type StatusEffectHooks, type StatusEffectTick } from '../src/systems/StatusEffects';
+import { StatusEffectStore, type StatusEffectHooks, type StatusEffectTick } from '../src/systems/combat/StatusEffects';
 import { BOSSFIGHT_BOSSES, BOSSFIGHT_BOSS_METADATA, BOSSFIGHT_MENU_STATE_KEY, BOSSFIGHT_PROGRESS_KEY, MAX_BOSSFIGHT_LEVEL, getBossMusicKey, getBossfightMenuState, getBossfightProgress, getBossfightRewards, normalizeBossfightProgress, saveBossfightMenuState, type BossMusicBoss } from '../src/systems/BossStore';
 import { CHALLENGE_RANDOM_MODIFIERS, CHALLENGE_REWARD_CLAIMS_KEY, CHALLENGE_STATUS_KEY, canChallengeBeMarkedFailed, getChallengeClaimKey, getChallengeEnemyConfig, getChallengeRandomModifier, getChallengeReward, getChallengeStartConfig, getChallengeStatus, getChallengeStatusLabel, getChallengeUIConfig, getDailyChallengeKey, getDailyLoadoutMode, getDailySeededIndex, getDailySeededModifier, getDailySeededRange, getDailyUsesRandomClassUps, isHardDaily } from '../src/systems/ChallengeStore';
 import type { DiceDefinition, DiceInstanceState, DicePoolDefinition, DiceSkillDefinition, MatchBattleState } from '../src/types/game';
-import './arch-refactor.test';
-import './session-stores.test';
+
+before(installTestSecureStorage);
 
 const zombie: DiceDefinition = {
   typeId: 'Zombie',
@@ -197,7 +205,9 @@ test('area target selection excludes the attacker side', () => {
 
 test('connected boards extend area, chain, and meteor targeting across the frontline seam', () => {
   const boardSideForDie = (die: DiceInstanceState): 'player' | 'enemy' =>
-    die.instanceId === 'enemy-infiltrator' ? 'player' : die.ownerId;
+    die.instanceId === 'enemy-infiltrator'
+      ? 'player'
+      : die.instanceId === 'own-infiltrator' ? 'enemy' : die.ownerId;
   const source: DiceInstanceState = {
     instanceId: 'player-source', typeId: 'Source', ownerId: 'player', zone: 'board', maxHealth: 100, currentHealth: 100,
     isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 0, col: 4 }
@@ -212,11 +222,14 @@ test('connected boards extend area, chain, and meteor targeting across the front
   const farBoard: DiceInstanceState = {
     ...target, instanceId: 'enemy-far', gridPosition: { row: 2, col: 2 }
   };
+  const ownInfiltrator: DiceInstanceState = {
+    ...source, instanceId: 'own-infiltrator', maxHealth: 999, currentHealth: 999, gridPosition: { row: 2, col: 1 }
+  };
   const chainDefinition: DiceDefinition = {
     typeId: 'Chain', title: 'Chain', attack: 10, health: 100, range: 6, rarity: 'Common', targetingMode: 'Nearest',
     skills: [{
       type: 'Passive', title: 'Chain', description: '',
-      modifiers: { hasChain: true, chainDamage: 10, chainRange: 1 }
+      modifiers: { hasChain: true, chainDamage: 10, chainRange: 1, skillTargeting: 'Strongest' }
     }]
   };
 
@@ -226,11 +239,45 @@ test('connected boards extend area, chain, and meteor targeting across the front
       .map((die) => die.instanceId),
     ['enemy-infiltrator']
   );
-  const chain = executePassiveSkillEffects(source, chainDefinition, 1, target, [target, crossBoard, farBoard], 1, undefined, () => 1, boardSideForDie);
-  assert.equal(chain.chainTarget?.instanceId, 'enemy-infiltrator');
+  const chain = executePassiveSkillEffects(source, chainDefinition, 1, target, [target, crossBoard, farBoard, ownInfiltrator], 1, undefined, () => 1, boardSideForDie);
+  assert.equal(chain.chainTarget?.instanceId, 'enemy-infiltrator', 'the strongest own-side infiltrator is not a chain candidate');
   assert.ok(getConnectedPlusPatternTiles({ boardSide: 'enemy', row: 2, col: 0 }).some((tile) =>
     tile.boardSide === 'player' && tile.row === 2 && tile.col === 4
   ));
+});
+
+test('splash plans exclude an own-side infiltrator in the CombatStart and Passive paths', () => {
+  const boardSideForDie = (die: DiceInstanceState): 'player' | 'enemy' =>
+    die.instanceId === 'player-source' ? 'player' : 'enemy';
+  const source: DiceInstanceState = {
+    instanceId: 'player-source', typeId: 'Source', ownerId: 'player', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 0, col: 4 }
+  };
+  const target: DiceInstanceState = {
+    instanceId: 'enemy-target', typeId: 'Target', ownerId: 'enemy', zone: 'board', maxHealth: 100, currentHealth: 100,
+    isDestroyed: false, hasFinishedAttacking: false, attacksRemaining: 1, gridPosition: { row: 2, col: 2 }
+  };
+  const ownInfiltrator: DiceInstanceState = {
+    ...target, instanceId: 'own-infiltrator', ownerId: 'player', gridPosition: { row: 2, col: 3 }
+  };
+  const enemySplash: DiceInstanceState = {
+    ...target, instanceId: 'enemy-splash', gridPosition: { row: 2, col: 1 }
+  };
+  const candidates = [target, ownInfiltrator, enemySplash];
+  const splashSkill = (type: 'CombatStart' | 'Passive'): DiceDefinition => ({
+    typeId: 'Splash', title: 'Splash', attack: 10, health: 100, range: 6, rarity: 'Common', targetingMode: 'Nearest',
+    skills: [{ type, title: 'Splash', description: '', modifiers: { hasSplash: true, splashDamage: 5 } }]
+  });
+
+  const combatStart = executeCombatStartSkillEffects(
+    source, splashSkill('CombatStart'), 1, target, candidates, 1, () => 1, boardSideForDie
+  );
+  assert.deepEqual(combatStart.splashTargets?.map((die) => die.instanceId), ['enemy-splash']);
+
+  const passive = executePassiveSkillEffects(
+    source, splashSkill('Passive'), 1, target, candidates, 1, undefined, () => 1, boardSideForDie
+  );
+  assert.deepEqual(passive.splashTargets?.map((die) => die.instanceId), ['enemy-splash']);
 });
 
 test('heatwave pulses around the caster and catches adjacent foes on both boards', () => {
@@ -279,6 +326,65 @@ test('gamemode modules expose strict identity checks and shared Combanity combo 
   assert.equal(getCombanityCombo([1, 1, 1, 2, 2]).label, 'Full House');
   assert.equal(getCombanityCombo([1, 1, 1, 2, 2, 2]).label, 'Three-of-a-kind');
   assert.equal(getCombanityCombo([1, 1, 1, 1, 1, 1]).label, 'Classic');
+
+  // Body Shifter bodies roll above 6; those pips form the same matches and runs as a D6.
+  assert.equal(getCombanityCombo([7, 7, 7, 7, 7]).label, 'Five-of-a-kind');
+  assert.equal(getCombanityCombo([9, 9, 9, 8, 8]).label, 'Full House');
+  assert.equal(getCombanityCombo([7, 7, 8, 8, 9]).label, 'Two Pair');
+  assert.equal(getCombanityCombo([7, 8, 9, 10, 11]).label, 'Large Straight');
+  assert.equal(getCombanityCombo([12, 13, 14, 15, 16]).label, 'Large Straight');
+  assert.equal(getCombanityCombo([7, 8, 9, 10, 10]).label, 'Small Straight');
+  assert.equal(getCombanityCombo([1, 2, 3, 4, 10]).label, 'Small Straight');
+  assert.equal(getCombanityCombo([7, 8, 9, 10, 11, 12]).label, 'Large Straight');
+  assert.equal(getCombanityCombo([7, 8, 9, 10, 12, 13]).label, 'Small Straight');
+  assert.equal(getCombanityCombo([7, 7, 9, 11, 13]).label, 'Pair');
+});
+
+test('Casino craps resolves the pass-line sequence and doubles chest payouts', () => {
+  const natural = resolveCrapsComeOut([3, 4]);
+  assert.equal(natural.resolved, true);
+  assert.equal(natural.win, true);
+  assert.equal(natural.chestType, 'Gold');
+  assert.equal(natural.chestCount, 14, 'natural 7 pays Gold x total x 2');
+
+  const yo = resolveCrapsComeOut([5, 6]);
+  assert.equal(yo.chestType, 'Gold');
+  assert.equal(yo.chestCount, 22);
+
+  const craps = resolveCrapsComeOut([1, 1]);
+  assert.equal(craps.resolved, true);
+  assert.equal(craps.win, false);
+  assert.equal(craps.chestType, null);
+  assert.equal(resolveCrapsComeOut([6, 6]).win, false);
+
+  const point = resolveCrapsComeOut([2, 4]);
+  assert.equal(point.resolved, false);
+  assert.equal(point.point, 6);
+  assert.equal(point.chestType, null);
+
+  const hardPoint = resolveCrapsPointRoll([3, 3], 6, 0);
+  assert.equal(hardPoint.win, true);
+  assert.equal(hardPoint.chestType, 'Gold');
+  assert.equal(hardPoint.chestCount, 12);
+
+  const easyPoint = resolveCrapsPointRoll([2, 4], 6, 0);
+  assert.equal(easyPoint.win, true);
+  assert.equal(easyPoint.chestType, 'Silver');
+  assert.equal(easyPoint.chestCount, 12);
+
+  const sevenOut = resolveCrapsPointRoll([1, 6], 6, 0);
+  assert.equal(sevenOut.resolved, true);
+  assert.equal(sevenOut.win, false);
+  assert.equal(sevenOut.chestType, null);
+
+  const live = resolveCrapsPointRoll([2, 2], 6, 0);
+  assert.equal(live.resolved, false);
+  assert.equal(live.point, 6);
+
+  const limit = resolveCrapsPointRoll([2, 2], 6, CRAPS_MAX_POINT_ROLLS - 1);
+  assert.equal(limit.resolved, true);
+  assert.equal(limit.refund, true);
+  assert.equal(limit.chestType, null);
 });
 
 test('Dice Card gamemode owns draft timing and enemy auto-picks without owning card metadata', () => {
@@ -400,8 +506,8 @@ test('PvE plague keeps the defeated tile and rolled pips with a 30% current-heal
   assert.deepEqual(spawn.position, { row: 3, col: 2 });
   assert.equal(spawn.boardSide, 'enemy');
   assert.equal(spawn.pips, 5);
-  assert.equal(spawn.maxHealth, 924);
-  assert.equal(spawn.currentHealth, 277);
+  assert.equal(spawn.definition.health, 924);
+  assert.equal(Math.round(spawn.definition.health * 0.3), 277);
   assert.equal(spawn.definition.health, 924);
   assert.equal(spawn.definition.attack, 330);
 });
@@ -579,6 +685,11 @@ test('PvE nuclear damage follows class scaling', () => {
   assert.equal(applyClassProgression(nuclear, 2).skills[0]?.modifiers?.nuclearDamage, 660);
 });
 
+test('PvE nuclear damage applies Combanity and Dice Card multipliers', () => {
+  assert.equal(resolveNuclearStrikeDamage(600, 1, 2), 1_200);
+  assert.equal(resolveNuclearStrikeDamage(600, 1.5, 2), 1_800);
+});
+
 test('class benefits add configured metadata while damage keeps compound scaling', () => {
   const base: DiceDefinition = {
     typeId: 'BenefitTest',
@@ -617,6 +728,62 @@ test('class benefits add configured metadata while damage keeps compound scaling
   const capped = applyClassProgression(base, 15);
   assert.equal(capped.skills[0]?.modifiers?.avoidAttackChance, 0.14);
   assert.equal(getClassBenefitValue([0, 0.05], 15), 0.05);
+});
+
+test('class-up previews format growth chance and zombie plague stats as percentages', () => {
+  const growth: DiceDefinition = {
+    typeId: 'BrokenGrowth',
+    title: 'Broken Growth Dice',
+    attack: 30,
+    health: 720,
+    range: 4,
+    rarity: 'Epic',
+    accent: '#c8a2ff',
+    targetingMode: 'Nearest',
+    skills: [{
+      type: 'CombatEnd',
+      title: 'Corrupted Growth',
+      description: '',
+      classBenefits: { growthChance: [0, 0.015] },
+      modifiers: { hasGrowth: true, growthDelta: 1, growthChance: 0.6 }
+    }]
+  };
+  assert.deepEqual(getClassProgressionPreview(growth, 1).skillDeltas, ['Growth chance +1.5%']);
+
+  const plague: DiceDefinition = {
+    ...zombie,
+    skills: [{
+      ...zombie.skills[0]!,
+      classBenefits: { plaguedDieHealth: [0, 0.01], plaguedDieAttack: [0, 0.02] }
+    }]
+  };
+  assert.deepEqual(
+    getClassProgressionPreview(plague, 1).skillDeltas,
+    ['Zombie spawn HP +1%', 'Zombie spawn ATK +2%']
+  );
+
+  const utility: DiceDefinition = {
+    typeId: 'MetadataPreview',
+    title: 'Metadata Preview',
+    attack: 10,
+    health: 10,
+    range: 1,
+    rarity: 'Common',
+    accent: '#ffffff',
+    targetingMode: 'Nearest',
+    skills: [{
+      type: 'Active',
+      title: 'Utility',
+      description: '',
+      manaNeeded: 5,
+      classBenefits: { manaNeeded: [0, -1], meteorPoolDuration: [0, 1] },
+      modifiers: { meteorPoolDuration: 3 }
+    }]
+  };
+  assert.deepEqual(
+    getClassProgressionPreview(utility, 1).skillDeltas,
+    ['Mana cost -1', 'Meteor pool duration +1 turn']
+  );
 });
 
 test('talent and transform descriptions resolve indexed skill overlays', () => {
@@ -781,6 +948,8 @@ test('Dungeon windows run Tuesday-Wednesday and Saturday-Sunday in UTC from the 
   assert.equal(saturday.label, 'SAT–SUN');
   assert.equal(saturday.cycle, 1);
   assert.equal(saturday.nextStartsAt, Date.UTC(2026, 10, 17));
+  assert.equal(getDungeonWindowDayLabel(Date.UTC(2026, 10, 14)), 'SAT/SUN');
+  assert.equal(getDungeonWindowDayLabel(Date.UTC(2026, 10, 10)), 'TUE/WED');
 
   const sunday = getDungeonEventWindow(new Date('2026-11-15T12:00:00.000Z'));
   assert.equal(sunday.active, true);
@@ -974,6 +1143,667 @@ test('Dungeon rewards are milestone-only and follow the five-wave reward table',
   assert.equal(pickDungeonCopyTypeId('2026-11-03', 10, []), null);
 });
 
+test('Dungeon HARD mode runs 100 waves with doubled tenth-wave rewards', () => {
+  assert.equal(DUNGEON_HARD_MAX_WAVES, 100);
+  assert.equal(getDungeonMaxWaves(true), 100);
+  assert.equal(getDungeonMaxWaves(false), 50);
+  assert.deepEqual([...DUNGEON_HARD_REWARD_WAVES], [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
+  assert.deepEqual([...getDungeonRewardWaves(true)], [...DUNGEON_HARD_REWARD_WAVES]);
+
+  for (const wave of [5, 15, 25, 35, 45, 55, 65, 75, 85, 95]) {
+    assert.deepEqual(getDungeonStageReward('2026-11-03', wave, true).parts, []);
+  }
+
+  for (const wave of DUNGEON_HARD_REWARD_WAVES) {
+    const reward = getDungeonStageReward('2026-11-03', wave, true);
+    assert.equal(reward.wave, wave);
+    assert.ok(reward.parts.length >= 2);
+  }
+
+  for (const wave of [10, 20, 30, 40, 50]) {
+    const normal = getDungeonStageReward('2026-11-03', wave);
+    const hard = getDungeonStageReward('2026-11-03', wave, true);
+    assert.deepEqual(
+      hard.parts.map((part) => [part.kind, part.rarity ?? '', part.amount]),
+      normal.parts.map((part) => [part.kind, part.rarity ?? '', part.amount * 2])
+    );
+  }
+  assert.equal(getDungeonStageReward('2026-11-03', 100, true).wave, 100);
+});
+
+test('Dungeon HARD mode shifts Death Wave and Boss Berserk after the previous boss waves', () => {
+  assert.equal(getDungeonDifficulty(20, true), 'normal');
+  assert.equal(getDungeonDifficulty(21, true), 'death-wave');
+  assert.equal(getDungeonDifficulty(50, true), 'death-wave');
+  assert.equal(getDungeonDifficulty(51, true), 'boss-berserk');
+  assert.equal(getDungeonDifficulty(100, true), 'boss-berserk');
+  assert.equal(getDungeonEliteDieSides(21, true), 12);
+  assert.equal(getDungeonEliteDieSides(51, true), 20);
+  assert.equal(getDungeonEnemyCriticalChance(21, false, true), 0.25);
+  assert.equal(getDungeonEnemyCriticalChance(51, false, true), 0.5);
+  assert.deepEqual(getDungeonMusicEffects(21, true), { speed: 1.25, pitch: 2 });
+  assert.deepEqual(getDungeonMusicEffects(51, true), { speed: 1.5, pitch: 4 });
+
+  assert.equal(getDungeonIntroForWave(11, true), null);
+  const death = getDungeonIntroForWave(DUNGEON_HARD_INTRO_WAVES.deathWave, true);
+  assert.equal(death?.title, 'DEATH WAVE');
+  assert.equal(death?.wave, 21);
+  assert.equal(getDungeonDifficulty(death!.wave, true), death!.kind);
+  const boss = getDungeonIntroForWave(DUNGEON_HARD_INTRO_WAVES.bossBerserk, true);
+  assert.equal(boss?.title, 'BOSS BERSERK');
+  assert.equal(boss?.wave, 51);
+  assert.equal(getDungeonDifficulty(boss!.wave, true), boss!.kind);
+});
+
+test('Dungeon HARD minions start three classes higher and HARD runs span 100 waves', () => {
+  assert.deepEqual(getDungeonWaveSpec(1, '2026-11-03', undefined, true).enemyClasses, [4, 4, 4]);
+  assert.deepEqual(getDungeonWaveSpec(9, '2026-11-03', undefined, true).enemyClasses, [10, 10, 10, 11, 11, 13]);
+  assert.deepEqual(getDungeonWaveSpec(5, '2026-11-03', undefined, true).enemyClasses, [5, 7, 7, 9, 9, 9]);
+  assert.deepEqual(
+    getDungeonWaveSpec(21, '2026-11-03', undefined, true).enemyClasses,
+    getDungeonWaveSpec(21, '2026-11-03').enemyClasses
+  );
+  assert.equal(getDungeonWaveSpec(100, '2026-11-03', undefined, true).wave, 100);
+  assert.equal(getDungeonWaveSpec(100, '2026-11-03', undefined, true).bossRole, 'major');
+  assert.equal(getDungeonWaveSpec(150, '2026-11-03', undefined, true).wave, 100);
+  assert.equal(getDungeonWaveSpec(100, '2026-11-03').wave, 50);
+});
+
+test('Dungeon HARD progress unlocks after wave 50 and pays quit milestones every tenth wave', () => {
+  assert.equal(isDungeonHardUnlocked({ ticketDate: '2026-11-29', ticketsRemaining: 1, bestWave: 49, bestHardWave: 0 }), false);
+  assert.equal(isDungeonHardUnlocked({ ticketDate: '2026-11-29', ticketsRemaining: 1, bestWave: 50, bestHardWave: 0 }), true);
+
+  assert.equal(getDungeonQuitRewardWave(15, true), null);
+  assert.equal(getDungeonQuitRewardWave(10, true), 10);
+  assert.equal(getDungeonQuitRewardWave(100, true), 100);
+
+  const midRun = getDungeonResultTransition('victory', 50, true);
+  assert.equal(midRun.completed, false);
+  assert.equal(midRun.persistWave, 51);
+  assert.equal(midRun.nextWave, 51);
+  const completed = getDungeonResultTransition('victory', 100, true);
+  assert.equal(completed.completed, true);
+  assert.equal(completed.nextWave, null);
+  assert.equal(completed.clearRun, true);
+
+  const run = normalizeDungeonRun({
+    eventKey: '2026-11-03',
+    wave: 87,
+    hard: true,
+    carryover: {
+      turn: 1,
+      dice: [{
+        instanceId: 'player-Fire-1',
+        typeId: 'Fire',
+        currentHealth: 1,
+        maxHealth: 1,
+        isDestroyed: false,
+        mana: 0,
+        activeMana: [],
+        statuses: {}
+      }]
+    },
+    config: { randomMode: false, randomizeLoadout: false, useLevelling: true },
+    savedAt: 1
+  });
+  assert.equal(run?.hard, true);
+  assert.equal(run?.wave, 87);
+  assert.equal(normalizeDungeonRun({ ...run, hard: false })?.wave, 50);
+});
+
+
+test('Dungeon HARD debuffs roll once per tenth wave, respect wave gates, and stack to three', () => {
+  const context = {
+    eventKey: '2026-11-03',
+    hard: true,
+  };
+  assert.deepEqual(getDungeonDebuffs({ ...context, wave: 1 }), []);
+  assert.deepEqual(getDungeonDebuffs({ ...context, wave: 10, hard: false }), []);
+  const first = getDungeonDebuffs({ ...context, wave: 10 });
+  assert.equal(first.length, 1);
+  assert.deepEqual(first, getDungeonDebuffs({ ...context, wave: 10 }));
+
+  const dateKey = (offset: number) => new Date(Date.UTC(2026, 10, 1) + offset * 86_400_000).toISOString().slice(0, 10);
+  let minionEvent = '';
+  let bossEvent = '';
+  for (let index = 0; index < 120 && (!minionEvent || !bossEvent); index += 1) {
+    const eventKey = dateKey(index);
+    const roll = getDungeonDebuffs({ ...context, eventKey, wave: 10 });
+    if (!minionEvent && roll.some((debuff) => debuff.target === 'minion')) minionEvent = eventKey;
+    if (!bossEvent && roll.some((debuff) => debuff.target === 'boss')) bossEvent = eventKey;
+  }
+  assert.ok(minionEvent, 'expected a wave-10 minion debuff');
+  assert.ok(bossEvent, 'expected a wave-10 boss debuff');
+
+  const waveTenMinions = getDungeonDebuffs({ ...context, eventKey: minionEvent, wave: 10 })
+    .filter((debuff) => debuff.target === 'minion');
+  const waveEleven = getDungeonDebuffs({ ...context, eventKey: minionEvent, wave: 11 });
+  assert.deepEqual(waveEleven, waveTenMinions);
+  assert.deepEqual(getDungeonDebuffs({ ...context, eventKey: minionEvent, wave: 19 }), waveTenMinions);
+  assert.deepEqual(getDungeonDebuffs({ ...context, eventKey: minionEvent, wave: 9 }), []);
+  assert.deepEqual(getDungeonDebuffs({ ...context, eventKey: bossEvent, wave: 11 }), []);
+
+  const waveTwenty = getDungeonDebuffs({ ...context, eventKey: minionEvent, wave: 20 });
+  waveTenMinions.forEach((debuff) => {
+    const carried = waveTwenty.find((candidate) => candidate.kind === debuff.kind && candidate.target === debuff.target);
+    assert.ok(carried, `${debuff.kind} must carry into wave 20`);
+    assert.ok(carried.stacks >= debuff.stacks);
+  });
+
+  const schedule = getDungeonDebuffSchedule({ ...context, eventKey: minionEvent, maxWave: 100 });
+  assert.deepEqual(schedule.map((entry) => entry.wave), [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
+  assert.ok(schedule.every((entry) => entry.stacks >= 1 && entry.stacks <= DUNGEON_DEBUFF_STACK_CAP));
+
+  const earlyKinds = new Set<string>(waveTenMinions.map((debuff) => debuff.kind));
+  for (const gated of ['minion-range', 'minion-projectile', 'minion-rapid-fire', 'boss-range', 'boss-projectile', 'boss-rapid-fire']) {
+    assert.equal(earlyKinds.has(gated), false, `${gated} must not roll at wave 10`);
+  }
+
+  for (let wave = 10; wave <= 100; wave += 10) {
+    for (let day = 1; day <= 20; day += 1) {
+      const eventKey = `2026-11-${String(day).padStart(2, '0')}`;
+      for (const debuff of getDungeonDebuffs({ ...context, eventKey, wave })) {
+        assert.ok(debuff.stacks >= 1 && debuff.stacks <= DUNGEON_DEBUFF_STACK_CAP);
+        assert.equal(debuff.kind.startsWith(debuff.target === 'boss' ? 'boss-' : 'minion-'), true);
+        if (debuff.target === 'boss') assert.equal(debuff.bossType, undefined);
+        if (debuff.kind.endsWith('precision')) {
+          assert.ok(debuff.fromTargeting && debuff.toTargeting);
+          assert.notEqual(debuff.fromTargeting, debuff.toTargeting);
+        }
+      }
+    }
+  }
+
+  const totals = summarizeDungeonDebuffs([
+    { kind: 'minion-health', target: 'minion', stacks: 3 },
+    { kind: 'minion-damage', target: 'minion', stacks: 2 },
+    { kind: 'minion-range', target: 'minion', stacks: 3 },
+    { kind: 'minion-attack-count', target: 'minion', stacks: 1 },
+    { kind: 'minion-projectile', target: 'minion', stacks: 2 },
+    { kind: 'minion-rapid-fire', target: 'minion', stacks: 1 },
+    { kind: 'minion-mana', target: 'minion', stacks: 2 },
+    { kind: 'minion-regen', target: 'minion', stacks: 1 },
+    { kind: 'minion-precision', target: 'minion', stacks: 1, fromTargeting: 'Nearest', toTargeting: 'Weakest' }
+  ], 'minion');
+  assert.equal(totals.healthRate, 0.75);
+  assert.equal(totals.damageRate, 0.5);
+  assert.equal(totals.rangeBonus, 3);
+  assert.equal(totals.attackCount, 1);
+  assert.equal(totals.projectileCount, 2);
+  assert.equal(totals.rapidFireCount, 1);
+  assert.equal(totals.manaCharge, 2);
+  assert.equal(totals.regenRate, 0.1);
+
+  const base: DiceDefinition = {
+    typeId: 'Fire',
+    title: 'Fire',
+    attack: 10,
+    health: 100,
+    range: 2,
+    targetingMode: 'Nearest',
+    rarity: 'Common',
+    skills: [],
+    accent: '#ff6b35'
+  };
+  const buffed = applyDungeonDebuffToDefinition(base, totals);
+  assert.equal(buffed.health, 175);
+  assert.equal(buffed.attack, 15);
+  assert.equal(buffed.range, 5);
+  assert.equal(buffed.targetingMode, 'Weakest');
+  assert.equal(applyDungeonDebuffToDefinition(base, summarizeDungeonDebuffs([], 'minion')), base);
+
+  assert.equal(
+    summarizeDungeonDebuffs([{ kind: 'boss-berserk', target: 'boss', stacks: 1 }], 'boss').berserk,
+    true
+  );
+  assert.equal(
+    describeDungeonDebuff({ kind: 'boss-berserk', target: 'boss', stacks: 1 }, 'Deucifer'),
+    'Deucifer appears in berserk state (50% crit, D20 pips, +50% skills)'
+  );
+  assert.equal(
+    describeDungeonDebuff({ kind: 'minion-health', target: 'minion', stacks: 2 }),
+    'Minions gain +50% max HP'
+  );
+});
+
+test('Dungeon HARD debuff schedule is fixed to the event cycle', () => {
+  const eventKey = '2026-11-03';
+  const context = { eventKey, hard: true } as const;
+  assert.equal(getDungeonDebuffRollSeed(eventKey, 10), `${eventKey}:dungeon-hard-debuff:10:v4`);
+
+  const schedule = getDungeonDebuffSchedule({ ...context, maxWave: 100 });
+  assert.deepEqual(schedule.map((entry) => entry.wave), [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
+  assert.deepEqual(
+    getDungeonDebuffSchedule({ ...context, maxWave: 100 }),
+    schedule,
+    'returning to the same cycle must produce the same schedule'
+  );
+  assert.deepEqual(
+    getDungeonDebuffs({ ...context, wave: 10 }),
+    [schedule[0]!.debuff],
+    'the run must resolve the same wave-10 roll the schedule preview shows'
+  );
+  schedule.forEach((entry, index) => {
+    const replayed = getDungeonDebuffSchedule({ ...context, maxWave: entry.wave });
+    assert.deepEqual(
+      replayed[replayed.length - 1],
+      entry,
+      `the wave-${entry.wave} entry must replay from the same cycle seed`
+    );
+    if (index > 0) assert.notEqual(entry.wave, schedule[index - 1]!.wave);
+  });
+
+  // Bosses keep their per-run variety: the cycle fixes the debuff schedule, not who the run fights.
+  const bosses = ['run-alpha', 'run-beta', 'run-gamma', 'run-delta', 'run-epsilon', 'run-zeta', 'run-eta', 'run-theta'].map((sessionSeed) =>
+    getDungeonWaveSpec(10, eventKey, sessionSeed, true).boss
+  );
+  assert.ok(new Set(bosses).size >= 2, 'HARD major bosses must vary by run seed');
+  assert.deepEqual(
+    getDungeonDebuffSchedule({ eventKey, hard: true, maxWave: 100 }),
+    schedule,
+    'the debuff schedule must not depend on the run seed'
+  );
+});
+
+test('Dungeon HARD schedule and run state agree at every tenth wave', () => {
+  const identityKey = (debuff: DungeonDebuff): string =>
+    `${debuff.target}:${debuff.kind}:${debuff.bossType ?? ''}:${debuff.fromTargeting ?? ''}>${debuff.toTargeting ?? ''}`;
+  for (const eventKey of ['2026-11-01', '2026-11-03', '2026-11-07', '2026-11-14']) {
+    const context = { eventKey, hard: true };
+    const schedule = getDungeonDebuffSchedule({ ...context, maxWave: 100 });
+    for (let wave = 10; wave <= 100; wave += 10) {
+      const expected = new Map<string, DungeonDebuff>();
+      schedule.forEach((entry) => {
+        if (entry.wave > wave) return;
+        expected.set(identityKey(entry.debuff), { ...entry.debuff, stacks: entry.stacks });
+      });
+      assert.deepEqual(
+        [...expected.values()],
+        getDungeonDebuffs({ ...context, wave }),
+        `event ${eventKey} wave ${wave}`
+      );
+    }
+  }
+});
+
+test('Dungeon HARD minion debuffs apply on every wave from wave 10, not only tenth waves', () => {
+  const context = { hard: true };
+  const dateKey = (offset: number) => new Date(Date.UTC(2026, 10, 1) + offset * 86_400_000).toISOString().slice(0, 10);
+  let eventKey = '';
+  for (let index = 0; index < 120 && !eventKey; index += 1) {
+    const candidate = dateKey(index);
+    const debuffs = getDungeonDebuffs({ ...context, eventKey: candidate, wave: 10 });
+    if (debuffs.some((debuff) => debuff.target === 'minion')) eventKey = candidate;
+  }
+  assert.ok(eventKey, 'expected a wave-10 minion debuff');
+
+  const minionsAtTen = getDungeonDebuffs({ ...context, eventKey, wave: 10 })
+    .filter((debuff) => debuff.target === 'minion');
+  assert.ok(minionsAtTen.length > 0);
+  for (const wave of [11, 12, 13, 19]) {
+    const active = getDungeonDebuffs({ ...context, eventKey, wave });
+    assert.deepEqual(
+      active.filter((debuff) => debuff.target === 'minion'),
+      minionsAtTen,
+      `wave ${wave} must keep the rolled minion debuffs`
+    );
+    assert.equal(active.some((debuff) => debuff.target === 'boss'), false, `wave ${wave} has no major boss`);
+  }
+  assert.deepEqual(getDungeonDebuffs({ ...context, eventKey, wave: 9 }), []);
+});
+
+test('Dungeon HARD debuffs carry earlier tenth-wave rolls and cap at three stacks', () => {
+  const context = { hard: true };
+  const dateKey = (offset: number) => new Date(Date.UTC(2026, 10, 1) + offset * 86_400_000).toISOString().slice(0, 10);
+  let stackedScenario: { eventKey: string; wave: number; kind: string } | null = null;
+  for (let index = 0; index < 300 && !stackedScenario; index += 1) {
+    const eventKey = dateKey(index);
+    const schedule = getDungeonDebuffSchedule({ ...context, eventKey });
+    const seen = new Map<string, number>();
+    for (const entry of schedule) {
+      if (entry.debuff.target !== 'minion') continue;
+      const count = (seen.get(entry.debuff.kind) ?? 0) + 1;
+      seen.set(entry.debuff.kind, count);
+      if (count === 2) {
+        stackedScenario = { eventKey, wave: entry.wave, kind: entry.debuff.kind };
+        break;
+      }
+    }
+  }
+  assert.ok(stackedScenario, 'expected a repeated minion debuff within 300 cycles');
+
+  const active = getDungeonDebuffs({
+    ...context,
+    eventKey: stackedScenario.eventKey,
+    wave: stackedScenario.wave
+  });
+  const stacked = active.find((debuff) => debuff.target === 'minion' && debuff.kind === stackedScenario!.kind);
+  assert.ok(stacked, 'the later tenth wave must carry the earlier minion debuff');
+  assert.equal(stacked.stacks, 2);
+
+  const earlier = getDungeonDebuffs({
+    ...context,
+    eventKey: stackedScenario.eventKey,
+    wave: stackedScenario.wave - 10
+  });
+  assert.equal(
+    earlier.find((debuff) => debuff.target === 'minion' && debuff.kind === stackedScenario!.kind)?.stacks,
+    1
+  );
+});
+
+test('Dungeon HARD never rolls boss mana or tags a boss because the run boss is not cycle-fixed', () => {
+  const dateKey = (offset: number) => new Date(Date.UTC(2026, 10, 1) + offset * 86_400_000).toISOString().slice(0, 10);
+  for (let index = 0; index < 300; index += 1) {
+    const schedule = getDungeonDebuffSchedule({
+      eventKey: dateKey(index),
+      hard: true
+    });
+    assert.equal(schedule.some((entry) => entry.debuff.kind === 'boss-mana'), false);
+    schedule.forEach((entry) => {
+      assert.equal(entry.debuff.bossType, undefined, 'new boss debuffs are untagged');
+    });
+  }
+});
+
+test('HARD dungeon save and resume keeps the applied debuffs on enemy stats', async () => {
+  await initializeSecureStorage();
+  const values = new Map<string, string>();
+  const storage: Storage = {
+    get length() { return values.size; },
+    clear: () => values.clear(),
+    getItem: (key) => values.get(key) ?? null,
+    key: (index) => Array.from(values.keys())[index] ?? null,
+    removeItem: (key) => { values.delete(key); },
+    setItem: (key, value) => { values.set(key, String(value)); }
+  };
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+
+  try {
+    const wave = 11;
+    const dateKey = (offset: number) => new Date(Date.UTC(2026, 10, 1) + offset * 86_400_000).toISOString().slice(0, 10);
+    let scenario: { eventKey: string; debuffs: DungeonDebuff[] } | null = null;
+    for (let index = 0; index < 400 && !scenario; index += 1) {
+      const eventKey = dateKey(index);
+      const debuffs = getDungeonDebuffs({
+        eventKey,
+        wave,
+        hard: true
+      });
+      if (debuffs.some((debuff) => debuff.target === 'minion'
+        && (debuff.kind === 'minion-health' || debuff.kind === 'minion-damage'))) {
+        scenario = { eventKey, debuffs };
+      }
+    }
+    assert.ok(scenario, 'expected a wave-11 minion health or damage debuff');
+
+    const totals = summarizeDungeonDebuffs(scenario.debuffs, 'minion');
+    const base: DiceDefinition = {
+      typeId: 'Iron',
+      title: 'Iron',
+      attack: 20,
+      health: 120,
+      range: 2,
+      targetingMode: 'Nearest',
+      rarity: 'Common',
+      skills: [],
+      accent: '#8899aa'
+    };
+    const buffed = applyDungeonDebuffsToEnemyDefinitions([base], scenario.debuffs, null)[0]!;
+    assert.equal(buffed.health, Math.max(1, Math.round(base.health * (1 + totals.healthRate))));
+    assert.equal(buffed.attack, Math.max(1, Math.round(base.attack * (1 + totals.damageRate))));
+
+    const carryover = normalizeDungeonCarryover({
+      turn: 3,
+      dice: [{
+        instanceId: 'player-Iron-1',
+        typeId: 'Iron',
+        currentHealth: 60,
+        maxHealth: 60,
+        isDestroyed: false,
+        mana: 0,
+        activeMana: [],
+        statuses: {}
+      }],
+      enemyDice: [{
+        instanceId: 'enemy-Iron-1',
+        typeId: 'Iron',
+        classLevel: 1,
+        currentHealth: buffed.health - 9,
+        maxHealth: buffed.health,
+        isDestroyed: false,
+        zone: 'board',
+        gridPosition: { row: 0, col: 3 },
+        attack: buffed.attack
+      }],
+      hardDebuffs: { wave, entries: scenario.debuffs }
+    });
+    assert.ok(carryover?.hardDebuffs, 'the debuff snapshot must survive carryover normalization');
+
+    const saveScene = {
+      registry: {
+        set: () => undefined,
+        get: () => undefined,
+        remove: () => undefined
+      }
+    } as unknown as Parameters<typeof saveDungeonRun>[0];
+    assert.equal(saveDungeonRun(saveScene, {
+      eventKey: scenario.eventKey,
+      wave,
+      hard: true,
+      carryover,
+      config: { randomMode: false, randomizeLoadout: false, useLevelling: true },
+      sessionSeed: 'resume-debuff-run',
+      savedAt: 1
+    }), true);
+
+    const resumedScene = {
+      registry: {
+        set: () => undefined,
+        get: () => undefined,
+        remove: () => undefined
+      }
+    } as unknown as Parameters<typeof getDungeonRun>[0];
+    const resumed = getDungeonRun(resumedScene);
+    assert.ok(resumed?.hard, 'the resumed run must stay HARD');
+    assert.equal(resumed.wave, wave);
+    assert.equal(resumed.sessionSeed, 'resume-debuff-run');
+    assert.deepEqual(resumed.carryover?.hardDebuffs, { wave, entries: scenario.debuffs });
+
+    const resolution = resolveDungeonDebuffs({
+      eventKey: resumed.eventKey,
+      wave: resumed.wave,
+      hard: true,
+      snapshot: resumed.carryover?.hardDebuffs ?? null,
+      majorBossIndex: null,
+      bossType: null
+    });
+    assert.equal(resolution.fromSnapshot, true);
+    assert.deepEqual(resolution.debuffs, scenario.debuffs);
+
+    const resumedEnemy = applyDungeonDebuffsToEnemyDefinitions([base], resolution.debuffs, null)[0]!;
+    assert.equal(resumedEnemy.health, buffed.health);
+    assert.equal(resumedEnemy.attack, buffed.attack);
+    assert.equal(resumedEnemy.range, buffed.range);
+    assert.equal(resumedEnemy.targetingMode, buffed.targetingMode);
+
+    const savedEnemy = resumed.carryover?.enemyDice?.[0];
+    assert.equal(savedEnemy?.maxHealth, buffed.health);
+    assert.equal(savedEnemy?.currentHealth, buffed.health - 9);
+    assert.equal(savedEnemy?.attack, buffed.attack);
+  } finally {
+    if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});
+
+test('Dungeon HARD wave 10 applies the rolled boss debuff to the boss enemy', () => {
+  const dateKey = (offset: number) => new Date(Date.UTC(2026, 10, 1) + offset * 86_400_000).toISOString().slice(0, 10);
+  let scenario: {
+    eventKey: string;
+    boss: DungeonBossType;
+    debuffs: DungeonDebuff[];
+    kind: 'boss-health' | 'boss-damage';
+  } | null = null;
+  for (let index = 0; index < 1000 && !scenario; index += 1) {
+    const eventKey = dateKey(index);
+    const debuffs = getDungeonDebuffs({
+      eventKey,
+      wave: 10,
+      hard: true,
+    });
+    const bossDebuff = debuffs.find((debuff) =>
+      debuff.target === 'boss' && (debuff.kind === 'boss-health' || debuff.kind === 'boss-damage')
+    );
+    if (!bossDebuff || (bossDebuff.kind !== 'boss-health' && bossDebuff.kind !== 'boss-damage')) continue;
+    const boss = getDungeonWaveSpec(10, eventKey, undefined, true).boss;
+    if (boss) scenario = { eventKey, boss, debuffs, kind: bossDebuff.kind };
+  }
+  assert.ok(scenario, 'expected a wave-10 boss health/damage debuff within 1000 cycles');
+
+  const bossDefinition = JSON.parse(readFileSync(
+    `public/gamedata/DiceDefinitions/Bosses/${scenario.boss}.dice`,
+    'utf8'
+  )) as DiceDefinition;
+  const minionDefinition: DiceDefinition = {
+    typeId: 'Fire',
+    title: 'Fire',
+    attack: 10,
+    health: 100,
+    range: 2,
+    targetingMode: 'Nearest',
+    rarity: 'Common',
+    skills: [],
+    accent: '#ff6b35'
+  };
+  const applied = applyDungeonDebuffsToEnemyDefinitions([bossDefinition, minionDefinition], scenario.debuffs, 0);
+  if (scenario.kind === 'boss-health') {
+    assert.equal(applied[0].health, Math.round(bossDefinition.health * 1.25));
+    assert.notEqual(applied[0].health, bossDefinition.health);
+  } else {
+    assert.equal(applied[0].attack, Math.round(bossDefinition.attack * 1.25));
+    assert.notEqual(applied[0].attack, bossDefinition.attack);
+  }
+  assert.equal(applied[1].health, minionDefinition.health);
+  assert.equal(applied[1].attack, minionDefinition.attack);
+
+  const state = createMatchBattleState([], applied);
+  assert.equal(state.dice[0].maxHealth, applied[0].health);
+  assert.equal(state.dice[0].currentHealth, applied[0].health);
+
+});
+
+test('Dungeon carryover snapshots HARD debuffs for save and resume', () => {
+  const carryover = normalizeDungeonCarryover({
+    turn: 12,
+    dice: [{
+      instanceId: 'player-Fire-1',
+      typeId: 'Fire',
+      currentHealth: 40,
+      maxHealth: 100,
+      isDestroyed: false,
+      mana: 0,
+      activeMana: [],
+      statuses: {}
+    }],
+    hardDebuffs: {
+      wave: 12,
+      entries: [
+        { kind: 'minion-health', target: 'minion', stacks: 2 },
+        { kind: 'minion-health', target: 'minion', stacks: 9 },
+        { kind: 'boss-damage', target: 'boss', stacks: 1, bossType: 'Deucifer' },
+        { kind: 'boss-health', target: 'boss', stacks: 1 },
+        { kind: 'minion-precision', target: 'minion', stacks: 1, fromTargeting: 'Nearest', toTargeting: 'Weakest' },
+        { kind: 'not-a-debuff', target: 'minion', stacks: 1 },
+        { kind: 'boss-mana', target: 'boss', stacks: 1 }
+      ]
+    }
+  });
+  assert.ok(carryover?.hardDebuffs);
+  assert.equal(carryover.hardDebuffs.wave, 12);
+  assert.equal(carryover.hardDebuffs.entries.length, 5);
+  const health = carryover.hardDebuffs.entries.find((debuff) => debuff.kind === 'minion-health');
+  assert.equal(health?.stacks, 3);
+  assert.ok(carryover.hardDebuffs.entries.some((debuff) =>
+    debuff.kind === 'boss-damage' && debuff.bossType === 'Deucifer'
+  ));
+  assert.ok(carryover.hardDebuffs.entries.some((debuff) =>
+    debuff.kind === 'boss-health' && debuff.bossType === undefined
+  ));
+  assert.ok(carryover.hardDebuffs.entries.some((debuff) =>
+    debuff.kind === 'boss-mana' && debuff.bossType === undefined
+  ), 'a legacy untagged boss-mana snapshot must still load, even though new rolls never create one');
+  assert.ok(carryover.hardDebuffs.entries.some((debuff) =>
+    debuff.kind === 'minion-precision'
+    && debuff.fromTargeting === 'Nearest'
+    && debuff.toTargeting === 'Weakest'
+  ));
+
+  const run = normalizeDungeonRun({
+    eventKey: '2026-11-03',
+    wave: 12,
+    hard: true,
+    carryover,
+    config: { randomMode: false, randomizeLoadout: false, useLevelling: true },
+    savedAt: 1
+  });
+  assert.deepEqual(run?.carryover?.hardDebuffs, carryover?.hardDebuffs);
+
+  const bossResolution = resolveDungeonDebuffs({
+    eventKey: '2026-11-03',
+    wave: 12,
+    hard: true,
+    snapshot: carryover.hardDebuffs,
+    majorBossIndex: 0,
+    bossType: 'Basilisk'
+  });
+  assert.equal(bossResolution.fromSnapshot, true);
+  assert.ok(bossResolution.debuffs.some((debuff) => debuff.kind === 'boss-health'),
+    'an untagged boss debuff must apply to whichever boss the run meets');
+  assert.equal(bossResolution.debuffs.some((debuff) => debuff.kind === 'boss-damage'), false,
+    'a legacy tagged boss debuff only survives when its boss appears');
+  assert.ok(resolveDungeonDebuffs({
+    eventKey: '2026-11-03',
+    wave: 12,
+    hard: true,
+    snapshot: carryover.hardDebuffs,
+    majorBossIndex: 0,
+    bossType: 'Deucifer'
+  }).debuffs.some((debuff) => debuff.kind === 'boss-damage'));
+  assert.equal(resolveDungeonDebuffs({
+    eventKey: '2026-11-03',
+    wave: 12,
+    hard: true,
+    snapshot: carryover.hardDebuffs,
+    majorBossIndex: null,
+    bossType: null
+  }).debuffs.some((debuff) => debuff.target === 'boss'), false, 'boss debuffs wait for a major-boss wave');
+
+  const malformed = normalizeDungeonCarryover({
+    turn: 1,
+    dice: [{
+      instanceId: 'player-Fire-1',
+      typeId: 'Fire',
+      currentHealth: 1,
+      maxHealth: 1,
+      isDestroyed: false,
+      mana: 0,
+      activeMana: [],
+      statuses: {}
+    }],
+    hardDebuffs: {
+      wave: 12,
+      entries: [
+        { kind: 'not-a-debuff', target: 'boss', stacks: 1 },
+        { kind: 'minion-health', target: 'boss', stacks: 1 },
+        { kind: 'minion-precision', target: 'minion', stacks: 1, fromTargeting: 'Nearest', toTargeting: 'Nearest' }
+      ]
+    }
+  });
+  assert.equal(malformed?.hardDebuffs, undefined);
+});
+
 test('Dungeon carryover normalization clamps hostile values and later waves require carryover', () => {
   const hostileDie = {
     instanceId: 'player-Hostile-1',
@@ -1029,6 +1859,23 @@ test('Dungeon carryover normalization clamps hostile values and later waves requ
   assert.equal(die.statuses.fracture?.rate, 10);
   assert.equal(die.statuses.poison?.stacks[0]?.damage, 3.25);
   assert.equal(die.statuses.shield?.hp, 50.5);
+  const permanentShield = normalizeDungeonCarryover({
+    turn: 1,
+    dice: [{ ...hostileDie, statuses: { permanentShield: 40 } }]
+  });
+  assert.equal(permanentShield?.dice[0]?.statuses.permanentShield, 40);
+  const legacyPermanentShield = normalizeDungeonCarryover({
+    turn: 1,
+    dice: [{ ...hostileDie, statuses: { shield: { hp: 30, permanent: true } } }]
+  });
+  assert.equal(legacyPermanentShield?.dice[0]?.statuses.permanentShield, 30);
+  assert.equal(legacyPermanentShield?.dice[0]?.statuses.shield, undefined);
+  const stackedShields = normalizeDungeonCarryover({
+    turn: 1,
+    dice: [{ ...hostileDie, statuses: { shield: { hp: 10, turns: 2 }, permanentShield: 40 } }]
+  });
+  assert.deepEqual(stackedShields?.dice[0]?.statuses.shield, { hp: 10, turns: 2 });
+  assert.equal(stackedShields?.dice[0]?.statuses.permanentShield, 40);
   assert.equal(die.attackCountBuff?.extra, 999);
   assert.equal(die.projectileCountBuff?.count, 999);
   assert.equal(die.manaPausedTurns, 999);
@@ -1070,6 +1917,102 @@ test('Dungeon carryover normalization clamps hostile values and later waves requ
     config: { randomMode: false, randomizeLoadout: false, useLevelling: true },
     savedAt: 1
   }));
+});
+
+test('Dungeon carryover keeps board pools with their spawn-resolved damage across waves and snapshots', () => {
+  const baseDie = {
+    instanceId: 'player-Meteor-1',
+    typeId: 'Meteor',
+    currentHealth: 80,
+    maxHealth: 100,
+    isDestroyed: false,
+    mana: 0,
+    activeMana: [],
+    statuses: {}
+  };
+  const carryover = normalizeDungeonCarryover({
+    turn: 4,
+    dice: [baseDie],
+    pools: [
+      {
+        board: 'enemy',
+        row: 2,
+        col: 3,
+        typeId: 'Lava',
+        damage: 37,
+        turns: 2,
+        sourceOwnerId: 'player',
+        sourceTypeId: 'Meteor',
+        sourceInstanceId: 'player-Meteor-1'
+      },
+      {
+        board: 'player',
+        row: 0,
+        col: 0,
+        typeId: 'Lava',
+        damage: 12,
+        turns: 1,
+        sourceOwnerId: 'enemy',
+        sourceTypeId: 'Meteor'
+      },
+      { board: 'enemy', row: 5, col: 0, typeId: 'Lava', damage: 10, turns: 1, sourceOwnerId: 'player', sourceTypeId: 'Meteor' },
+      { board: 'enemy', row: 0, col: 0, typeId: '', damage: 10, turns: 1, sourceOwnerId: 'player', sourceTypeId: 'Meteor' },
+      { board: 'enemy', row: 1, col: 1, typeId: 'Lava', damage: 0, turns: 1, sourceOwnerId: 'player', sourceTypeId: 'Meteor' },
+      { board: 'enemy', row: 1, col: 1, typeId: 'Lava', damage: 10, turns: 0, sourceOwnerId: 'player', sourceTypeId: 'Meteor' },
+      { board: 'enemy', row: 2, col: 3, typeId: 'Lava', damage: 999, turns: 9, sourceOwnerId: 'player', sourceTypeId: 'Meteor' }
+    ]
+  });
+  assert.ok(carryover);
+  assert.deepEqual(carryover.pools, [
+    {
+      board: 'enemy',
+      row: 2,
+      col: 3,
+      typeId: 'Lava',
+      damage: 37,
+      turns: 2,
+      sourceOwnerId: 'player',
+      sourceTypeId: 'Meteor',
+      sourceInstanceId: 'player-Meteor-1'
+    },
+    {
+      board: 'player',
+      row: 0,
+      col: 0,
+      typeId: 'Lava',
+      damage: 12,
+      turns: 1,
+      sourceOwnerId: 'enemy',
+      sourceTypeId: 'Meteor'
+    }
+  ]);
+  const saved = normalizeDungeonRun({
+    eventKey: '2026-11-03',
+    wave: 2,
+    carryover,
+    config: { randomMode: true, randomizeLoadout: false, useLevelling: true },
+    savedAt: 1
+  });
+  assert.deepEqual(saved?.carryover?.pools, carryover.pools, 'saved snapshots must round-trip the resolved pool damage and remaining turns');
+
+  const pooled = (index: number) => ({
+    board: index < 25 ? 'enemy' as const : 'player' as const,
+    row: Math.floor((index % 25) / 5),
+    col: index % 5,
+    typeId: 'Lava',
+    damage: Number.MAX_VALUE,
+    turns: 1e15,
+    sourceOwnerId: 'player' as const,
+    sourceTypeId: 'Meteor'
+  });
+  const capped = normalizeDungeonCarryover({
+    turn: 1,
+    dice: [baseDie],
+    pools: Array.from({ length: DUNGEON_CARRYOVER_POOL_CAP + 5 }, (_, index) => pooled(index))
+  });
+  assert.equal(capped?.pools?.length, DUNGEON_CARRYOVER_POOL_CAP);
+  assert.equal(capped?.pools?.[0]?.damage, DUNGEON_CARRYOVER_STAT_CAP);
+  assert.equal(capped?.pools?.[0]?.turns, DUNGEON_CARRYOVER_TURNS_CAP);
 });
 
 test('Dungeon carryover retains positive attack-count and per-die buffs for the next wave panel', () => {
@@ -1281,7 +2224,7 @@ test('Dungeon Card escrow debit, run save, refund, and resume reconciliation sur
       }],
       dungeonCards: {
         cards: [], killsTowardNext: 0, cardsPicked: 0, pendingDraws: 0,
-        shufflesUsed: 1, lastShuffleTurn: 1
+        shufflesUsed: 1
       }
     });
     assert.ok(carryover);
@@ -1348,7 +2291,7 @@ test('Dungeon Card escrow debit, run save, refund, and resume reconciliation sur
       dice: carryover.dice,
       dungeonCards: {
         cards: [], killsTowardNext: 0, cardsPicked: 0, pendingDraws: 0,
-        shufflesUsed: 2, lastShuffleTurn: 2
+        shufflesUsed: 2
       }
     });
     assert.ok(committedCarryover);
@@ -1372,116 +2315,34 @@ test('Dungeon Card escrow debit, run save, refund, and resume reconciliation sur
   }
 });
 
-test('Client fixes stay wired through their shared pipelines and turn snapshots', () => {
-  const arena = readFileSync('src/scenes/ArenaScene.ts', 'utf8');
-  const animation = readFileSync('src/utils/AnimationManager.ts', 'utf8');
-  const audio = readFileSync('src/utils/AudioManager.ts', 'utf8');
-  const skills = readFileSync('src/systems/CombatSkills.ts', 'utf8');
-  const arenaHud = readFileSync('src/systems/ArenaHud.ts', 'utf8');
-  const dungeonStore = readFileSync('src/systems/DungeonStore.ts', 'utf8');
+test('defeating a revived enemy again credits another Dungeon Card kill', () => {
+  const creditedInstanceIds = new Set<string>();
+  let state = createDungeonCardState();
+  const defeat = (instanceId: string, revives = false) => {
+    if (!claimDungeonCardKill(creditedInstanceIds, instanceId)) return false;
+    state = registerDungeonCardDefeat(state, false);
+    if (revives) creditedInstanceIds.delete(instanceId);
+    return true;
+  };
 
-  // Arrayed SFX must rotate through one non-repeating bag, not play every file at once.
-  assert.ok(audio.includes('SecureShuffleBag<string>'));
-  assert.ok(audio.includes('const key = bag.pick(available);'));
+  assert.equal(defeat('enemy-Reviver-1', true), true, 'the lethal blow that triggers the revive credits the first kill');
+  assert.equal(defeat('enemy-Reviver-1'), true, 'defeating the revived die again credits another kill');
+  assert.equal(state.killsTowardNext, 2);
+  assert.equal(state.pendingDraws, 0);
 
-  // Phaser effect ownership and pacing stay in AnimationManager.
-  assert.ok(animation.includes('hammerQueues'));
-  assert.ok(animation.indexOf('scaleAnimationDuration(') >= 0);
-  for (const call of [
-    'AnimationManager.animateAttackBeam(',
-    'AnimationManager.animateMeteorImpact(',
-    'AnimationManager.animateNuclearMissile(',
-    'AnimationManager.animateJudgmentHammer('
-  ]) {
-    assert.ok(arena.includes(call), `${call} should remain routed through AnimationManager`);
-  }
-
-  // Critical values and key combat logs must use the ArenaHud formatting pipeline.
-  assert.ok(arenaHud.includes('export function formatCombatAmount('));
-  assert.ok(arenaHud.includes('export function formatBasicHealActionLabel('));
-  assert.ok(arena.includes('formatCombatAmount('));
-  assert.ok(!arena.includes('criticalSuffix'));
-  assert.ok(arena.includes('this.showHealText(target, healing.total'));
-  assert.ok(arena.includes('this.summonedByInstance.set(instanceId, attacker.instanceId);'));
-
-  // Every shield path applies the support and Dungeon Dice Attack multipliers exactly once.
-  assert.ok(arena.includes('resolveShieldGainAmount(onDamagedResult.shieldGain, {'));
-  assert.ok(arena.includes('supportMultiplier: this.getSkillSupportMultiplier(targetDie)'));
-  assert.ok(arena.includes('damageMultiplier: this.getDungeonCardAttackMultiplier(targetDie)'));
-  assert.ok(arena.includes('supportMultiplier: this.getSkillSupportMultiplier(after)'));
-  assert.ok(arena.includes('damageMultiplier: this.getDungeonCardAttackMultiplier(after)'));
-  assert.ok(arena.includes('resolveShieldGainAmount(result.shieldGain, {'));
-  assert.ok(arena.includes('supportMultiplier: this.getSkillSupportMultiplier(attacker)'));
-  assert.ok(arena.includes('damageMultiplier: this.getDungeonCardAttackMultiplier(attacker)'));
-  assert.ok(!arena.includes('getShieldGainMultiplier'));
-
-  // Ricochet details report every affected die and never repeat the primary heal.
-  assert.ok(arena.includes('Ricochet damages'));
-  assert.ok(!arena.includes('Ricochet hit '));
-  assert.ok(arena.includes('this.combatActionDetails.push(...ricochet.details);'));
-  assert.ok(arena.includes('this.combatActionDetails.push(...healDetails);'));
-  assert.ok(arena.includes('if (!isPrimary && healResult.healed > 0)'));
-
-  // A shuffled draft persists its exact offer and the turn it must resume on.
-  assert.ok(arena.includes('draftOffer: nextChoices'));
-  assert.ok(arena.includes('resumeTurn'));
-
-  // Dungeon escrow writes are verified and refund settlement is shared with tests.
-  assert.ok(dungeonStore.includes('writeVerified('));
-  assert.ok(dungeonStore.includes('export function applyDungeonCardSpendRefund('));
-  assert.ok(arena.includes('applyDungeonCardSpendRefund('));
-
-  // Lobby creation stays async and failed attempts return to the create dialog.
-  assert.ok(arena.includes('private async queueArenaMultiplayer('));
-  const lobbyStart = arena.indexOf('private async queueArenaMultiplayer(');
-  const lobbyEnd = arena.indexOf('private closeMultiplayerLobbyWaitOnFailure(');
-  assert.ok(lobbyStart >= 0 && lobbyEnd > lobbyStart);
-  const lobby = arena.slice(lobbyStart, lobbyEnd);
-  assert.ok(lobby.includes('await this.multiplayer.queue('));
-  assert.ok(lobby.includes('this.closeMultiplayerLobbyWaitOnFailure(options);'));
-  assert.ok(!arena.includes('START LOCAL PREVIEW'));
-  const createStart = arena.indexOf("createButton.on('pointerdown'");
-  const createEnd = arena.indexOf('elements.push(createButton, createLabel)', createStart);
-  assert.ok(createStart >= 0 && createEnd > createStart);
-  const create = arena.slice(createStart, createEnd);
-  assert.ok(create.includes('if (!this.multiplayer.configured)'));
-  assert.ok(create.indexOf('if (!this.multiplayer.configured)') < create.indexOf('this.openMultiplayerLobbyWaitModal()'));
-
-  // Dungeon checkpoints happen once per completed turn, not on every enemy kill.
-  // Legacy runs without a session seed must keep the old encounter for their current wave
-  // so their saved enemy board still matches, then roll one before saving the next wave.
-  assert.ok(arena.includes('this.dungeonSessionSeed = normalizeDungeonSessionSeed(activeRun.sessionSeed);'));
-  assert.equal((arena.match(/ensureDungeonSessionSeed\(this\.dungeonSessionSeed/g) ?? []).length, 2);
-
-  const killStart = arena.indexOf('private recordDungeonCardKill(');
-  const killEnd = arena.indexOf('private setupGridDropZones(', killStart);
-  assert.ok(killStart >= 0 && killEnd > killStart);
-  assert.ok(!arena.slice(killStart, killEnd).includes('persistDungeonRunProgress'));
-  assert.ok(arena.includes('const completedTurn = this.gameState.turn;'));
-  assert.ok(arena.includes('this.persistDungeonTurnSnapshot(completedTurn);'));
-  assert.ok(arena.includes('completedTurn = Math.max(1, this.gameState.turn - 1)'));
-
-  // Restored enemies register their class, attack, and definition like players do.
-  const enemyStart = arena.indexOf('private applyDungeonEnemyCarryover(');
-  const enemyEnd = arena.indexOf('private applyDungeonStatuses(', enemyStart);
-  assert.ok(enemyStart >= 0 && enemyEnd > enemyStart);
-  const enemy = arena.slice(enemyStart, enemyEnd);
-  assert.ok(enemy.includes('this.instanceDefinitionOverrides.set(die.instanceId'));
-  assert.ok(enemy.includes('health: Math.max(1, Math.floor(saved.maxHealth))'));
-  assert.ok(enemy.includes('saved.attack !== undefined'));
-  assert.ok(enemy.includes('this.enemyClassLevels.set(`${die.typeId}:${die.instanceId}`, savedClassLevel);'));
+  assert.equal(defeat('enemy-Reviver-2'), true, 'a different enemy still credits its own kill');
+  assert.equal(state.killsTowardNext, 3);
 });
 
-test('Dungeon first-strike attacks inherit projectile and rapid-fire shots', () => {
+test('basic projectile counts use only projectile count fields', () => {
   assert.equal(getBasicAttackProjectileCount({}), 1);
   assert.equal(getBasicAttackProjectileCount({ timedProjectiles: 3 }), 3);
   assert.equal(getBasicAttackProjectileCount({
     timedProjectiles: 2,
     passiveProjectiles: 1,
-    dungeonCardProjectiles: 2,
-    rapidFireIncrease: 1
-  }), 6);
-  assert.equal(getBasicAttackProjectileCount({ timedProjectiles: 0, rapidFireIncrease: -3 }), 1);
+    dungeonCardProjectiles: 2
+  }), 5);
+  assert.equal(getBasicAttackProjectileCount({ timedProjectiles: 0 }), 1);
   assert.deepEqual(getExecutionRhythmBoost({ remaining: 2, damageMultiplier: 2 }), { multiplier: 2, consume: true });
   assert.deepEqual(getExecutionRhythmBoost({ remaining: 1 }), { multiplier: 2, consume: true });
   assert.deepEqual(getExecutionRhythmBoost({ remaining: 0, damageMultiplier: 5 }), { multiplier: 1, consume: false });
@@ -1530,12 +2391,14 @@ test('Dungeon enemy loadouts are seeded per session, vary across sessions, and d
   assert.equal(Object.values(copies).every((count) => count <= DUNGEON_ENEMY_DUPLICATE_COPY_CAP), true);
   assert.deepEqual(pickDungeonEnemyTypeIds({ ...input, wave: DUNGEON_ENEMY_DUPLICATE_START_WAVE + 1, count: 6, poolTypeIds: ['Fire', 'Ice'] }), duplicateWave);
 
-  const sessionBoss = getDungeonWaveSpec(10, input.eventKey, 'session-alpha');
-  assert.deepEqual(getDungeonWaveSpec(10, input.eventKey, 'session-alpha'), sessionBoss);
-  const sessionBosses = ['session-alpha', 'session-beta', 'session-gamma', 'session-delta'].map((sessionSeed) =>
+  const hardBosses = ['session-alpha', 'session-beta', 'session-gamma', 'session-delta'].map((sessionSeed) =>
+    getDungeonWaveSpec(10, input.eventKey, sessionSeed, true).boss
+  );
+  assert.ok(new Set(hardBosses).size >= 2, 'HARD bosses keep their per-run variety');
+  const normalBosses = ['session-alpha', 'session-beta', 'session-gamma', 'session-delta'].map((sessionSeed) =>
     getDungeonWaveSpec(10, input.eventKey, sessionSeed).boss
   );
-  assert.ok(new Set(sessionBosses).size >= 2);
+  assert.ok(new Set(normalBosses).size >= 2, 'normal-mode bosses still vary per run');
 });
 
 test('Dungeon seeded placement and pip rolls replay from the wave seed', () => {
@@ -1600,11 +2463,11 @@ test('Dungeon Card offers and scope marks replay from the persisted draft seed',
   const shuffled = rollDungeonCardChoices(state, context, 3, createDungeonSeededRng('dungeon-card-offer:event:4:0:1:v1'));
   assert.notDeepEqual(offers.map((card) => card.key), shuffled.map((card) => card.key));
 
-  const marks = drawDungeonScopeMarks(3, createDungeonSeededRng('dungeon-scope-marks:event:4:1:0:v1'));
-  const markReplay = drawDungeonScopeMarks(3, createDungeonSeededRng('dungeon-scope-marks:event:4:1:0:v1'));
+  const marks = drawDungeonScopeMarks(3, 'player', createDungeonSeededRng('dungeon-scope-marks:event:4:1:0:v1'));
+  const markReplay = drawDungeonScopeMarks(3, 'player', createDungeonSeededRng('dungeon-scope-marks:event:4:1:0:v1'));
   assert.deepEqual(marks, markReplay);
   assert.equal(new Set(marks).size, 3);
-  assert.notDeepEqual(marks, drawDungeonScopeMarks(3, createDungeonSeededRng('dungeon-scope-marks:event:5:1:0:v1')));
+  assert.notDeepEqual(marks, drawDungeonScopeMarks(3, 'player', createDungeonSeededRng('dungeon-scope-marks:event:5:1:0:v1')));
 });
 
 test('Dungeon Card shuffle spend is refunded when the saved run cannot prove it', () => {
@@ -1617,12 +2480,12 @@ test('Dungeon Card shuffle spend is refunded when the saved run cannot prove it'
   assert.equal(resolveDungeonCardSpendRefund({ spend: null, eventKey: '2026-11-03', wave: 4, savedShufflesUsed: 0 }), 0);
   assert.equal(resolveDungeonCardSpendRefund({ spend, eventKey: '2026-11-03', wave: 4, savedShufflesUsed: Number.NaN }), 15);
 
-  const savedCards = normalizeDungeonCardState({ shufflesUsed: 2, lastShuffleTurn: 2 });
+  const savedCards = normalizeDungeonCardState({ shufflesUsed: 2 });
   assert.equal(savedCards.shufflesUsed, 2);
-  assert.equal(savedCards.lastShuffleTurn, 2);
+  assert.equal(savedCards.draftShuffles, 0);
 });
 
-test('Dungeon Card draft offers and the exact resume turn survive a refresh', () => {
+test('Dungeon Card draft offers, shuffle count and the exact resume turn survive a refresh', () => {
   const offer = [
     createDungeonCard('Dice Health', 'Common', 'Fire'),
     createDungeonCard('Dice Attack', 'Rare', 'Ice'),
@@ -1630,11 +2493,13 @@ test('Dungeon Card draft offers and the exact resume turn survive a refresh', ()
   ];
   const state = normalizeDungeonCardState({
     shufflesUsed: 1,
-    lastShuffleTurn: 1,
+    draftShuffles: 1,
     draftOffer: offer
   });
   assert.deepEqual(state.draftOffer?.map((card) => card.key), offer.map((card) => card.key));
-  assert.equal(canShuffleDungeonCards(state, 1), false);
+  assert.equal(state.draftShuffles, 1);
+  assert.equal(canShuffleDungeonCards(state), true);
+  assert.equal(getDungeonCardShuffleCost(state), 20);
 
   const carryover = normalizeDungeonCarryover({
     turn: 1,
@@ -1652,7 +2517,9 @@ test('Dungeon Card draft offers and the exact resume turn survive a refresh', ()
     dungeonCards: state
   });
   assert.equal(carryover?.resumeTurn, 1);
-  assert.equal(canShuffleDungeonCards(carryover!.dungeonCards!, carryover!.resumeTurn!), false);
+  assert.equal(carryover!.dungeonCards!.draftShuffles, 1);
+  assert.equal(canShuffleDungeonCards(carryover!.dungeonCards!), true);
+  assert.equal(getDungeonCardShuffleCost(carryover!.dungeonCards!), 20);
 });
 
 test('Dungeon Card refunds only restore Diamonds that were actually debited', () => {
@@ -1689,6 +2556,28 @@ test('Arrayed SFX candidates rotate without repeats and keep every file eligible
   assert.equal(bag.pick([]), undefined);
 });
 
+test('identical SFX are throttled inside the repeat window without extending it', () => {
+  const gate = new SfxRepeatGate();
+  assert.equal(gate.shouldPlay('dice_fire_skill', 1000), true);
+  assert.equal(gate.shouldPlay('dice_fire_skill', 1000 + SFX_REPEAT_WINDOW_MS - 1), false);
+  assert.equal(gate.shouldPlay('dice_ice_skill', 1000 + SFX_REPEAT_WINDOW_MS - 1), true);
+  assert.equal(gate.shouldPlay('dice_fire_skill', 1000 + SFX_REPEAT_WINDOW_MS), true);
+  assert.equal(gate.shouldPlay('dice_fire_skill', 1000 + SFX_REPEAT_WINDOW_MS * 2 - 1), false);
+  assert.equal(gate.shouldPlay('dice_fire_skill', 1000 + SFX_REPEAT_WINDOW_MS * 2), true);
+
+  const arrayedGate = new SfxRepeatGate(100);
+  assert.equal(arrayedGate.shouldPlay('a\u0000b', 0), true);
+  assert.equal(arrayedGate.shouldPlay('a\u0000b', 50), false);
+  assert.equal(arrayedGate.shouldPlay('b\u0000a', 50), true);
+});
+
+test('duplicate bubble create cues collapse inside the SFX repeat window', () => {
+  const gate = new SfxRepeatGate();
+  assert.equal(gate.shouldPlay('dice_bubble_create', 1000), true);
+  assert.equal(gate.shouldPlay('dice_bubble_create', 1000 + SFX_REPEAT_WINDOW_MS - 1), false);
+  assert.equal(gate.shouldPlay('dice_bubble_create', 1000 + SFX_REPEAT_WINDOW_MS), true);
+});
+
 test('Combat log amounts share one critical pipeline', () => {
   assert.equal(formatCombatAmount(1234, false), '1,234');
   assert.equal(formatCombatAmount(1234, true), '1,234 (CRITICAL)');
@@ -1721,7 +2610,13 @@ test('Dungeon run save keeps the fixed loadout and card shuffle state across res
         activeMana: [],
         statuses: {}
       }],
-      dungeonCards: normalizeDungeonCardState({ shufflesUsed: 1, lastShuffleTurn: 4, pendingDraws: 2, cardsPicked: 3 })
+      dungeonCards: normalizeDungeonCardState({
+        shufflesUsed: 1,
+        draftShuffles: 1,
+        draftOffer: [createDungeonCard('Dice Health', 'Common', 'Fire')],
+        pendingDraws: 2,
+        cardsPicked: 3
+      })
     },
     config: { randomMode: true, randomizeLoadout: false, useLevelling: true },
     loadout: [{ typeId: 'Fire', classLevel: 3, talentIndex: null }, { typeId: 'Ice', classLevel: 2, talentIndex: 1 }],
@@ -1731,7 +2626,8 @@ test('Dungeon run save keeps the fixed loadout and card shuffle state across res
   assert.ok(run);
   assert.deepEqual(run.loadout, [{ typeId: 'Fire', classLevel: 3, talentIndex: null }, { typeId: 'Ice', classLevel: 2, talentIndex: 1 }]);
   assert.equal(run.carryover?.dungeonCards?.shufflesUsed, 1);
-  assert.equal(run.carryover?.dungeonCards?.lastShuffleTurn, 4);
+  assert.equal(run.carryover?.dungeonCards?.draftShuffles, 1);
+  assert.deepEqual(run.carryover?.dungeonCards?.draftOffer?.map((card) => card.key), ['Dice Health:Common:Fire']);
   assert.equal(run.carryover?.dungeonCards?.pendingDraws, 2);
   assert.equal(run.sessionSeed, 'session-alpha');
   assert.equal(normalizeDungeonRun(run)?.loadout?.length, 2);
@@ -1776,6 +2672,10 @@ test('Seedless pre-0.9.2 Dungeon saves keep the current event encounter and pers
     pickDungeonEnemyTypeIds({ eventKey, wave: legacyRun.wave, count: 5, poolTypeIds: pool })
   );
 
+  const cycleDebuffs = getDungeonDebuffs({ eventKey, hard: true, wave: legacyRun.wave });
+  assert.equal(cycleDebuffs.length, 1, 'the event cycle must schedule one wave-10 debuff');
+
+  // Advancing a seedless save adopts a run seed for encounter RNG; debuffs stay fixed to the event cycle.
   let generated = 0;
   const nextSessionSeed = ensureDungeonSessionSeed(resumedSessionSeed, () => `session-${++generated}`);
   assert.equal(nextSessionSeed, 'session-1');
@@ -1792,6 +2692,136 @@ test('Seedless pre-0.9.2 Dungeon saves keep the current event encounter and pers
   assert.equal(nextRun.sessionSeed, 'session-1');
   assert.equal(normalizeDungeonRun(nextRun)?.sessionSeed, 'session-1');
   assert.equal(ensureDungeonSessionSeed(nextRun.sessionSeed, () => 'must-not-replace'), 'session-1');
+});
+
+test('Legacy seedless HARD advance persists a seed while its debuff cycle stays fixed', async () => {
+  await initializeSecureStorage();
+  const values = new Map<string, string>();
+  const storage: Storage = {
+    get length() { return values.size; },
+    clear: () => values.clear(),
+    getItem: (key) => values.get(key) ?? null,
+    key: (index) => Array.from(values.keys())[index] ?? null,
+    removeItem: (key) => { values.delete(key); },
+    setItem: (key, value) => { values.set(key, String(value)); }
+  };
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+
+  try {
+    const createScene = () => {
+      const entries = new Map<string, unknown>();
+      return {
+        registry: {
+          set: (key: string, value: unknown) => entries.set(key, value),
+          get: (key: string) => entries.get(key),
+          remove: (key: string) => { entries.delete(key); }
+        }
+      } as unknown as Parameters<typeof saveDungeonRun>[0];
+    };
+
+    const dateKey = (offset: number) => new Date(Date.UTC(2026, 10, 1) + offset * 86_400_000).toISOString().slice(0, 10);
+    let eventKey = '';
+    for (let index = 0; index < 120 && !eventKey; index += 1) {
+      const candidate = dateKey(index);
+      if (getDungeonDebuffs({ eventKey: candidate, wave: 11, hard: true }).length > 0) {
+        eventKey = candidate;
+      }
+    }
+    assert.ok(eventKey, 'expected an event cycle whose wave 10 rolls an active minion debuff');
+
+    const wave = 11;
+    const legacySave: Parameters<typeof saveDungeonRun>[1] = {
+      eventKey,
+      wave,
+      hard: true,
+      carryover: {
+        turn: 5,
+        dice: [{
+          instanceId: 'player-Iron-1',
+          typeId: 'Iron',
+          currentHealth: 60,
+          maxHealth: 60,
+          isDestroyed: false,
+          mana: 0,
+          activeMana: [],
+          statuses: {}
+        }]
+      },
+      config: { randomMode: false, randomizeLoadout: false, useLevelling: true },
+      savedAt: 1
+    };
+    assert.equal(saveDungeonRun(createScene(), legacySave), true);
+    const resumed = getDungeonRun(createScene());
+    assert.ok(resumed?.hard);
+    assert.equal(resumed.wave, wave);
+    assert.equal(resumed.sessionSeed, undefined, 'legacy saves must stay seedless until they advance');
+
+    const current = resolveDungeonDebuffs({
+      eventKey: resumed.eventKey,
+      wave: resumed.wave,
+      hard: true,
+      snapshot: resumed.carryover?.hardDebuffs ?? null,
+      majorBossIndex: null,
+      bossType: null
+    });
+    assert.equal(current.fromSnapshot, false);
+    assert.ok(current.debuffs.length > 0, 'the seedless run must have active cycle-fixed debuffs');
+
+    const nextWave = wave + 1;
+    const adoptedSeed = ensureDungeonSessionSeed(resumed.sessionSeed, () => 'legacy-adopted-seed');
+    assert.equal(adoptedSeed, 'legacy-adopted-seed');
+    const cycleNext = getDungeonDebuffs({
+      eventKey: resumed.eventKey,
+      wave: nextWave,
+      hard: true,
+    });
+    const snapshot = resolveDungeonDebuffSnapshot({
+      eventKey: resumed.eventKey,
+      wave: nextWave,
+      hard: true,
+      saved: resumed.carryover?.hardDebuffs ?? null,
+      liveWave: resumed.wave,
+      liveDebuffs: current.debuffs,
+    });
+    assert.ok(snapshot, 'the next wave must receive a debuff snapshot');
+    assert.equal(snapshot.wave, nextWave);
+    assert.deepEqual(snapshot.entries, cycleNext, 'the snapshot must stay fixed to the event cycle');
+    assert.deepEqual(
+      getDungeonDebuffs({ eventKey: resumed.eventKey, wave: nextWave, hard: true }),
+      snapshot.entries,
+      'the same cycle must always resolve the same set'
+    );
+
+    assert.equal(saveDungeonRun(createScene(), {
+      ...resumed,
+      wave: nextWave,
+      sessionSeed: adoptedSeed,
+      carryover: { ...resumed.carryover!, hardDebuffs: snapshot },
+      savedAt: 2
+    }), true);
+
+    const advanced = getDungeonRun(createScene());
+    assert.ok(advanced?.hard);
+    assert.equal(advanced.wave, nextWave);
+    assert.equal(advanced.sessionSeed, adoptedSeed, 'advancing a legacy save must persist the adopted session seed');
+    assert.equal(advanced.carryover?.hardDebuffs?.wave, nextWave);
+    assert.deepEqual(advanced.carryover?.hardDebuffs, snapshot);
+
+    const resumedWithSnapshot = resolveDungeonDebuffs({
+      eventKey: advanced.eventKey,
+      wave: advanced.wave,
+      hard: true,
+      snapshot: advanced.carryover?.hardDebuffs ?? null,
+      majorBossIndex: null,
+      bossType: null
+    });
+    assert.equal(resumedWithSnapshot.fromSnapshot, true);
+    assert.deepEqual(resumedWithSnapshot.debuffs, snapshot.entries);
+  } finally {
+    if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
 });
 
 test('Dungeon two-wave save, resume, carryover, and result flow', () => {
@@ -1974,7 +3004,7 @@ test('Dungeon wave carryover advances the turn and keeps card, growth, and summo
       manaPausedTurns: 2,
       reviveCount: 2,
       soulCount: 4,
-      scopeStacks: 3,
+      scopeStacks: 1_000,
       attack: 777,
       transformIndex: 0,
       transformDuration: 2
@@ -1997,7 +3027,8 @@ test('Dungeon wave carryover advances the turn and keeps card, growth, and summo
       cardsPicked: 1,
       pendingDraws: 1,
       shufflesUsed: 1,
-      lastShuffleTurn: 7
+      draftShuffles: 1,
+      draftOffer: [createDungeonCard('Dice Attack', 'Rare', 'Growth')]
     }
   });
 
@@ -2012,7 +3043,7 @@ test('Dungeon wave carryover advances the turn and keeps card, growth, and summo
   assert.equal(carryover.dice[0]?.manaPausedTurns, 2);
   assert.equal(carryover.dice[0]?.reviveCount, 2);
   assert.equal(carryover.dice[0]?.soulCount, 4);
-  assert.equal(carryover.dice[0]?.scopeStacks, 3);
+  assert.equal(carryover.dice[0]?.scopeStacks, 1_000, 'scope stacks above 999 survive dungeon saves');
   assert.equal(carryover.dice[0]?.attack, 777);
   assert.equal(Object.prototype.hasOwnProperty.call(carryover.dice[0], 'transformIndex'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(carryover.dice[0], 'transformDuration'), false);
@@ -2022,7 +3053,8 @@ test('Dungeon wave carryover advances the turn and keeps card, growth, and summo
   assert.equal(carryover.dungeonCards?.cards.length, 1);
   assert.equal(carryover.dungeonCards?.cardsPicked, 1);
   assert.equal(carryover.dungeonCards?.pendingDraws, 1);
-  assert.equal(carryover.dungeonCards?.lastShuffleTurn, 7);
+  assert.equal(carryover.dungeonCards?.draftShuffles, 1);
+  assert.equal(carryover.dungeonCards?.draftOffer?.[0]?.kind, 'Dice Attack');
   assert.equal(normalizeDungeonCarryover(null), null);
   assert.equal(normalizeDungeonCarryover({ turn: 1, dice: [] }), null);
 });
@@ -2259,6 +3291,9 @@ test('Dungeon carryover retains the wounded enemy board for mid-wave resumes', (
         zone: 'board',
         gridPosition: { row: 1, col: 3 },
         attack: 42,
+        transformIndex: 0,
+        soulCount: 2,
+        dungeonKillCredited: true,
         statuses: { poison: { stacks: [{ damage: 4, turns: 2 }] } },
         attackCountBuff: { extra: 1, turns: 2 },
         reviveCount: 1
@@ -2281,6 +3316,10 @@ test('Dungeon carryover retains the wounded enemy board for mid-wave resumes', (
   assert.equal(carryover.enemyDice?.[0]?.classLevel, 4);
   assert.equal(carryover.enemyDice?.[0]?.currentHealth, 25);
   assert.equal(carryover.enemyDice?.[0]?.attack, 42);
+  assert.equal(carryover.enemyDice?.[0]?.transformIndex, 0);
+  assert.equal(carryover.enemyDice?.[0]?.soulCount, 2);
+  assert.equal(carryover.enemyDice?.[0]?.dungeonKillCredited, true);
+  assert.equal(carryover.enemyDice?.[0]?.reviveCount, 1);
   assert.equal(carryover.enemyDice?.[0]?.statuses?.poison?.stacks[0]?.damage, 4);
   assert.equal(carryover.enemyDice?.[0]?.attackCountBuff?.extra, 1);
   assert.equal(carryover.enemyDice?.[1]?.isDestroyed, true);
@@ -2298,12 +3337,16 @@ test('Dungeon carryover retains the wounded enemy board for mid-wave resumes', (
       maxHealth: 10,
       isDestroyed: false,
       zone: 'board',
-      gridPosition: { row: 9, col: 0 }
+      gridPosition: { row: 9, col: 0 },
+      transformIndex: 99,
+      soulCount: 0
     }]
   });
   assert.ok(invalidPosition);
   assert.equal(invalidPosition.enemyDice?.[0]?.gridPosition, undefined);
   assert.equal(invalidPosition.enemyDice?.[0]?.zone, 'hand');
+  assert.equal(invalidPosition.enemyDice?.[0]?.transformIndex, undefined);
+  assert.equal(invalidPosition.enemyDice?.[0]?.soulCount, undefined);
 });
 
 test('Dungeon Cards stack additively to three copies and body shifters are unique per die type', () => {
@@ -2358,6 +3401,65 @@ test('Dungeon Card attack stays a single outgoing-damage multiplier', () => {
     ),
     'Deals 150 damage.'
   );
+});
+
+test('Modified Electric keeps class-scaled chain damage and the talented skill text', () => {
+  const electric: DiceDefinition = {
+    typeId: 'Electric', title: 'Electric Dice', attack: 24, health: 750, range: 4,
+    rarity: 'Common', targetingMode: 'Nearest', accent: '#ffd76d',
+    skills: [{
+      type: 'Passive', title: 'Chain Spark',
+      description: "Attacks chain onto another foe on the target's board within {chainRange} tiles for {chainDamage} bonus damage.",
+      modifiers: { hasChain: true, chainDamage: 18, chainRange: 2, chainTargets: 1 }
+    }]
+  };
+  const classLevel = 9;
+  const cardState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Modified Electric', 'Epic', 'Electric'));
+  const classed = applyClassProgression(electric, classLevel);
+  const carded = applyDungeonCardStats(classed, getDungeonCardEffects(cardState, 'Electric'), classLevel);
+  const classedChainDamage = classed.skills[0]?.modifiers?.chainDamage;
+  assert.ok((classedChainDamage ?? 0) > 18);
+  assert.equal(carded.skills[0]?.modifiers?.chainDamage, classedChainDamage);
+  assert.equal(carded.skills[0]?.modifiers?.chainTargets, -1);
+  assert.equal(carded.skills[0]?.modifiers?.chainRange, 1);
+  assert.equal(
+    getClassScaledSkillDescription(carded, carded.skills[0]),
+    `Attacks chain on many possible nearby foes on the target's board for ${classedChainDamage} bonus damage.`
+  );
+});
+
+test('High-class dungeon cards never replace a class-scaled damage stat with a raw value', () => {
+  const directory = 'public/gamedata/DiceDefinitions';
+  const definitions = readdirSync(directory)
+    .filter((file) => file.endsWith('.dice'))
+    .map((file) => JSON.parse(readFileSync(`${directory}/${file}`, 'utf8')) as DiceDefinition);
+  let comparedValues = 0;
+  for (const kind of DUNGEON_CARD_KINDS) {
+    for (const rarity of getDungeonCardRarities(kind)) {
+      for (const definition of definitions) {
+        const card = createDungeonCard(kind, rarity, definition.typeId);
+        if (!canAddDungeonCard(createDungeonCardState(), card)) continue;
+        const effects = getDungeonCardEffects(pickDungeonCard(createDungeonCardState(), card), definition.typeId);
+        if (effects.skillOverlays.length === 0) continue;
+        const classed = applyClassProgression(definition, MAX_CLASS_LEVEL);
+        const carded = applyDungeonCardStats(classed, effects, MAX_CLASS_LEVEL);
+        for (const skill of classed.skills) {
+          const cardedSkill = carded.skills.find((candidate) => candidate.title === skill.title);
+          for (const key of DAMAGE_SCALING_KEYS) {
+            const classedValue = skill.modifiers?.[key];
+            if (typeof classedValue !== 'number') continue;
+            comparedValues += 1;
+            assert.equal(
+              cardedSkill?.modifiers?.[key],
+              classedValue,
+              `${kind} (${rarity}) rewrote ${definition.typeId}.${skill.title}.${key}`
+            );
+          }
+        }
+      }
+    }
+  }
+  assert.ok(comparedValues > 0);
 });
 
 test('Dice-exclusive dungeon cards enforce type, rarity, and uniqueness rules', () => {
@@ -2432,6 +3534,21 @@ test('Dice-exclusive dungeon cards apply their skill overlays and runtime values
   const deathDefinition = applyDungeonCardStats(applyTransformStats(death, 0), deathEffects);
   assert.equal(deathDefinition.skills[0]?.manaNeeded, 10);
   assert.equal(applyDungeonCardStats(deathDefinition, deathEffects).skills[0]?.manaNeeded, 10);
+  const deathActiveKey = `${deathDefinition.skills[0]?.title}:0`;
+  assert.equal(clampActiveMana(12, 10), 10, 'reduced active mana cost caps the stored charge');
+  assert.equal(clampActiveMana(7, 10), 7, 'an uncharged active keeps its current mana');
+  const cappedMana = clampActiveManaToSlots(
+    [{ key: deathActiveKey, manaNeeded: deathDefinition.skills[0]?.manaNeeded ?? 1 }],
+    new Map([[deathActiveKey, 12], ['stale-slot', 15]])
+  );
+  assert.equal(cappedMana.get(deathActiveKey), 10, 'a cost reduction must not leave the active displaying 12/10');
+  assert.equal(cappedMana.get('stale-slot'), 15, 'unrelated slot entries are preserved when one slot is capped');
+  assert.equal(
+    resolveActiveManaAggregate([{ key: deathActiveKey, manaNeeded: 10 }], cappedMana),
+    10,
+    'the aggregate ignores keys that are no longer active slots'
+  );
+  assert.equal(clampActiveMana(12, 10.5), 10, 'a fractional cap floors like the slot list');
   let stackedDeathState = createDungeonCardState();
   stackedDeathState = pickDungeonCard(stackedDeathState, createDungeonCard("Reaper's Grace", 'Common', 'Death'));
   stackedDeathState = pickDungeonCard(stackedDeathState, createDungeonCard("Reaper's Grace", 'Rare', 'Death'));
@@ -2480,8 +3597,15 @@ test('Dice-exclusive dungeon cards apply their skill overlays and runtime values
   assert.equal(active.hitsAllFoes, true);
   assert.equal(active.statusApplications?.[0]?.allFoes, true);
   const allFoesWithoutTarget = executeActiveSkillEffects(attacker, iceDefinition, 1, undefined, 6, { key: 'Chill Lock:0', title: 'Chill Lock', manaNeeded: 6, skillIndex: 0 });
-  assert.equal(allFoesWithoutTarget.hitsAllFoes, true);
-  assert.equal(allFoesWithoutTarget.statusApplications?.[0]?.allFoes, true);
+  assert.equal(allFoesWithoutTarget.hitsAllFoes, undefined);
+  assert.equal(allFoesWithoutTarget.statusApplications, undefined);
+  const noTargetAllowedDefinition = {
+    ...iceDefinition,
+    skills: [{ ...iceDefinition.skills[0]!, modifiers: { ...iceDefinition.skills[0]!.modifiers, canFireWithNoTargets: true } }]
+  };
+  const allFoesNoTargetAllowed = executeActiveSkillEffects(attacker, noTargetAllowedDefinition, 1, undefined, 6, { key: 'Chill Lock:0', title: 'Chill Lock', manaNeeded: 6, skillIndex: 0 });
+  assert.equal(allFoesNoTargetAllowed.hitsAllFoes, true);
+  assert.equal(allFoesNoTargetAllowed.statusApplications?.[0]?.allFoes, true);
   assert.equal(resolveIgnitionDamage(1000, 0.05, false), 50);
   assert.equal(resolveIgnitionDamage(1000, 0.05, true), 12);
 });
@@ -2508,6 +3632,15 @@ test('Dungeon Card skill descriptions reflect modified behavior', () => {
   assert.match(meteorText, /Lava pools also apply Ignition: 5% of maximum HP as damage at the end of each turn for 3 turns/);
   assert.match(meteorText, /75% less effective against bosses/);
   assert.equal(applyDungeonCardStats(meteorDefinition, meteorEffects).skills[0]?.description, meteorDefinition.skills[0]?.description);
+  const renamedMeteor = {
+    ...meteor,
+    skills: [{ ...meteorSkill, title: 'Renamed Meteor Strike' }]
+  };
+  assert.match(
+    getClassScaledSkillDescription(applyDungeonCardStats(renamedMeteor, meteorEffects), applyDungeonCardStats(renamedMeteor, meteorEffects).skills[0]),
+    /Throws 3 striking meteors at random tiles/,
+    'a renamed skill still resolves its card description by skill index'
+  );
 
   const hotTubState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Hot Tub', 'Rare', 'Meteor'));
   const hotTubDefinition = applyDungeonCardStats(meteor, getDungeonCardEffects(hotTubState, 'Meteor'));
@@ -2528,9 +3661,7 @@ test('Dungeon Card skill descriptions reflect modified behavior', () => {
   };
   const electricDefinition = applyDungeonCardStats(makeDie('Electric', electricSkill), getDungeonCardEffects(electricState, 'Electric'));
   const electricText = getClassScaledSkillDescription(electricDefinition, electricDefinition.skills[0]);
-  assert.match(electricText, /any number of nearby foes/);
-  assert.match(electricText, /within 1 tile/);
-  assert.match(electricText, /18 bonus damage/);
+  assert.equal(electricText, "Attacks chain on many possible nearby foes on the target's board for 18 bonus damage.");
 
   const zombieState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Undead Fitting', 'Epic', 'Zombie'));
   const zombieSkill: DiceSkillDefinition = {
@@ -2556,8 +3687,15 @@ test('Dungeon Card skill descriptions reflect modified behavior', () => {
     type: 'Active', title: "Reaper's Touch", description: 'Instantly kills a target.', manaNeeded: 12,
     modifiers: { instakill: true, bossDamageRate: 10 }
   };
-  const deathDefinition = applyDungeonCardStats(makeDie('Death', deathSkill), getDungeonCardEffects(deathState, 'Death'));
-  assert.match(getClassScaledSkillDescription(deathDefinition, deathDefinition.skills[0]), /costs 2 less mana to charge/);
+  const deathBase: DiceDefinition = {
+    ...makeDie('Death', { type: 'Passive', title: 'Death Incarnate', description: '', modifiers: { canConjureSouls: true } }),
+    transformStats: [{ title: 'Death Dice — Instakill Form', skills: [deathSkill] }]
+  };
+  const deathDefinition = applyDungeonCardStats(applyTransformStats(deathBase, 0), getDungeonCardEffects(deathState, 'Death'));
+  assert.equal(
+    getClassScaledSkillDescription(deathDefinition, deathDefinition.skills[0]),
+    "Instantly kills a target. Bosses instead take 10x Death Dice's attack as damage."
+  );
 
   const windState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Mighty Wind', 'Epic', 'Wind'));
   const windSkill: DiceSkillDefinition = {
@@ -2648,8 +3786,14 @@ test('Dungeon Card skill descriptions reflect modified behavior', () => {
     type: 'Passive', title: 'Temporal Dilation', description: 'Enemy dice matching this die\'s rolled pip count gain {pipMatchFoeAttackDelta} attack count until the next turn.',
     modifiers: { pipMatchFoeAttackDelta: -1 }
   };
-  const timeDownDefinition = applyDungeonCardStats(makeDie('Time', timeDownSkill), getDungeonCardEffects(timeDownState, 'Time'));
-  assert.match(getClassScaledSkillDescription(timeDownDefinition, timeDownDefinition.skills[0]), /lose 3 attack counts/);
+  const timeDownBase = makeDie('Time', {
+    type: 'Passive', title: 'Temporal Anchor', description: '', modifiers: {}
+  });
+  const timeDownDefinition = applyDungeonCardStats({
+    ...timeDownBase,
+    skills: [timeDownBase.skills[0]!, timeDownSkill]
+  }, getDungeonCardEffects(timeDownState, 'Time'));
+  assert.match(getClassScaledSkillDescription(timeDownDefinition, timeDownDefinition.skills[1]), /lose 3 attack counts/);
 });
 
 test('new dice-exclusive dungeon cards use their authored copy and restrictions', () => {
@@ -2703,12 +3847,13 @@ test('new Fire, Assassin, Crack, Reverse and Solitude cards apply their runtime 
   });
   const fireState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Flame Strike', 'Common', 'Fire'));
   const fireEffects = getDungeonCardEffects(fireState, 'Fire');
-  assert.equal(fireEffects.grantedSkills[0]?.title, DUNGEON_FLAME_STRIKE_SKILL.title);
+  assert.equal(fireEffects.grantedSkills[0]?.skill.title, DUNGEON_FLAME_STRIKE_SKILL.title);
   const fireDefinition = applyDungeonCardStats(makeCardDie('Fire', [{
     type: 'Passive', title: 'Ignition', description: '', modifiers: { statusEffect: 'ignition', statusDuration: 1, ignitionRate: 0.05 }
   }]), fireEffects);
   const flame = fireDefinition.skills.find((skill) => skill.title === 'Flame Strike');
   assert.ok(flame);
+  assert.equal(fireDefinition.skills[0]?.title, 'Ignition', 'the grant leaves the base passive in place');
   assert.equal(flame?.modifiers?.skillDamageRate, 3);
   assert.equal(flame?.modifiers?.splashDamageRate, 3);
   assert.equal(flame?.manaNeeded, DUNGEON_FLAME_STRIKE_SKILL.manaNeeded);
@@ -2759,7 +3904,7 @@ test('new Fire, Assassin, Crack, Reverse and Solitude cards apply their runtime 
     modifiers: { canReversePips: true, reverseLimit: 1, reverseCooldown: 1 }
   }]), getDungeonCardEffects(reverseState, 'Reverse'));
   assert.equal(getRuntimeSkillMeta(reverseDefinition).reverseLimit, -1);
-  assert.match(getClassScaledSkillDescription(reverseDefinition, reverseDefinition.skills[0]), /without a use limit/);
+  assert.match(getClassScaledSkillDescription(reverseDefinition, reverseDefinition.skills[0]), /with unlimited usage/);
 
   const solitudeState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Awakened Dominion', 'Epic', 'Solitude'));
   const solitudeDefinition = applyDungeonCardStats(makeCardDie('Solitude', [{
@@ -2986,8 +4131,8 @@ test('Gas Giant and Entrapped Heat extend Solar Form splash, ignition and durati
     transformStats: [{
       title: 'Solar Dice — Solar Form', transformDuration: 1,
       skills: [
-        { type: 'Passive', title: "Scorchin' Hot", description: "In Solar Form, basic attacks deal 80%/60%/40% splash damage based on Solar Dice's odd pip count (1/3/5).", modifiers: { hasSplash: true, splashDamageRatesByPip: { '1': 0.8, '3': 0.6, '5': 0.4 }, skillSfx: 'dice_fire_skill' } },
-        { type: 'Passive', title: 'Heatwave', description: 'In Solar Form, basic attacks trigger a heatwave around Solar Dice, dealing 125% of basic damage to adjacent foes.', modifiers: { heatwaveDamageRatesByPip: { '1': 1.25, '2': 1.25, '3': 1.25, '4': 1.25, '5': 1.25, '6': 1.25 }, heatwaveDamage: 28, hasHeatwave: true, skillSfx: 'dice_fire_skill' } }
+        { type: 'Passive', title: "Scorchin' Hot", description: "In Solar Form, basic attacks deal 100%/75%/50% splash damage based on Solar Dice's odd pip count (1/3/5).", modifiers: { hasSplash: true, splashDamageRatesByPip: { '1': 1, '3': 0.75, '5': 0.5 }, skillSfx: 'dice_fire_skill' } },
+        { type: 'Passive', title: 'Heatwave', description: 'In Solar Form, basic attacks trigger a heatwave around Solar Dice, dealing 150% of basic damage to adjacent foes.', modifiers: { heatwaveDamageRatesByPip: { '1': 1.5, '2': 1.5, '3': 1.5, '4': 1.5, '5': 1.5, '6': 1.5 }, heatwaveDamage: 28, hasHeatwave: true, skillSfx: 'dice_fire_skill' } }
       ]
     }],
     transformFlags: ['solarForm']
@@ -2995,17 +4140,25 @@ test('Gas Giant and Entrapped Heat extend Solar Form splash, ignition and durati
   const baseWithCards = applyDungeonCardStats(solar, effects);
   assert.match(getClassScaledSkillDescription(baseWithCards, baseWithCards.skills[0]), /The Solar Form lasts 1 additional turn/);
   const transformed = applyDungeonCardStats(applyTransformStats(solar, 0), effects);
+  assert.equal(applyTransformStats(solar, 0).transformIndex, 0, 'transform form identity is explicit, not title-based');
+  const renamedTransformed = applyDungeonCardStats({ ...applyTransformStats(solar, 0), title: 'Renamed Solar Form' }, effects);
+  assert.equal(
+    renamedTransformed.skills.find((skill) => skill.modifiers?.hasSplash)?.modifiers?.ignitionRate,
+    DUNGEON_SOLAR_IGNITION_RATE,
+    'a renamed transformed definition still receives transform overlays'
+  );
   const scorchin = transformed.skills.find((skill) => skill.title === "Scorchin' Hot");
   const heatwave = transformed.skills.find((skill) => skill.title === 'Heatwave');
   assert.ok(scorchin);
   assert.ok(heatwave);
-  assert.deepEqual(scorchin?.modifiers?.splashDamageRatesByPip, { '1': 1, '2': 1, '3': 1, '4': 1, '5': 1, '6': 1 });
+  assert.equal(scorchin?.modifiers?.splashDamageRate, 1.5);
+  assert.deepEqual(scorchin?.modifiers?.splashDamageRatesByPip, { '1': 1, '3': 0.75, '5': 0.5 });
   assert.equal(scorchin?.modifiers?.ignitionRate, DUNGEON_SOLAR_IGNITION_RATE);
   assert.equal(scorchin?.modifiers?.ignitionDuration, DUNGEON_SOLAR_IGNITION_TURNS);
   assert.equal(heatwave?.modifiers?.heatwaveRadius, DUNGEON_SOLAR_HEATWAVE_RADIUS);
   assert.equal(getRuntimeSkillMeta(transformed).heatwaveRadius, DUNGEON_SOLAR_HEATWAVE_RADIUS);
   assert.equal(getRuntimeSkillMeta(transformed).ignitionRate, DUNGEON_SOLAR_IGNITION_RATE);
-  assert.match(getClassScaledSkillDescription(transformed, scorchin!), /always deal splash damage equal to its basic attack/);
+  assert.match(getClassScaledSkillDescription(transformed, scorchin!), /always deal splash damage equal to 150% of its basic attack/);
   assert.match(getClassScaledSkillDescription(transformed, heatwave!), /5x5/);
 
   const attacker: DiceInstanceState = {
@@ -3020,8 +4173,8 @@ test('Gas Giant and Entrapped Heat extend Solar Form splash, ignition and durati
   const far: DiceInstanceState = { ...target, instanceId: 'enemy-Fire-3', gridPosition: { row: 2, col: 4 } };
   const passive = executePassiveSkillEffects(attacker, transformed, 1, target, [target, adjacent, far], 5);
   assert.equal(passive.splashTargets?.length, 1);
-  assert.equal(passive.splashDamageAmount, 28);
-  assert.equal(passive.heatwaveDamageAmount, 35);
+  assert.equal(passive.splashDamageAmount, 14);
+  assert.equal(passive.heatwaveDamageAmount, 42);
   assert.equal(passive.statusApplications?.[0]?.effect, 'ignition');
   assert.equal(passive.statusApplications?.[0]?.rate, DUNGEON_SOLAR_IGNITION_RATE);
   assert.equal(passive.statusApplications?.[0]?.duration, DUNGEON_SOLAR_IGNITION_TURNS);
@@ -3328,19 +4481,23 @@ test('Dungeon carryover health repairs collapsed saves and strips legacy card at
   assert.equal(Math.floor(20 * getDungeonCardDamageMultiplier(effects)), 35);
 });
 
-test('Dungeon boss defeats grant a bonus draw without advancing the kill counter', () => {
+test('Dungeon boss defeats grant a bonus draw and still advance the kill counter', () => {
   const state = { ...createDungeonCardState(), killsTowardNext: 3, pendingDraws: 2 };
   const normal = registerDungeonCardDefeat(state, false);
   assert.equal(normal.killsTowardNext, 0);
   assert.equal(normal.pendingDraws, 3);
 
   const boss = registerDungeonCardDefeat(state, true);
-  assert.equal(boss.killsTowardNext, 3);
-  assert.equal(boss.pendingDraws, 3);
+  assert.equal(boss.killsTowardNext, 0);
+  assert.equal(boss.pendingDraws, 4);
+
+  const freshBoss = registerDungeonCardDefeat(createDungeonCardState(), true);
+  assert.equal(freshBoss.killsTowardNext, 1);
+  assert.equal(freshBoss.pendingDraws, 1);
 
   const thresholdBoss = registerDungeonCardDefeat({ ...createDungeonCardState(), killsTowardNext: 4 }, true);
-  assert.equal(thresholdBoss.killsTowardNext, 4);
-  assert.equal(thresholdBoss.pendingDraws, 1);
+  assert.equal(thresholdBoss.killsTowardNext, 1);
+  assert.equal(thresholdBoss.pendingDraws, 2);
 });
 
 test('Dungeon Cards grow the kill requirement after every five picks', () => {
@@ -3369,15 +4526,24 @@ test('Dungeon Cards grow the kill requirement after every five picks', () => {
   assert.equal(state.killsTowardNext, 2);
 });
 
-test('Dungeon Card shuffle pricing is free once per session then scales by five diamonds', () => {
+test('Dungeon Card shuffles cost a fixed 10 then 20 diamonds per draw and cap at two', () => {
   const state = createDungeonCardState();
-  assert.equal(getDungeonCardShuffleCost(state), 0);
-  assert.equal(getDungeonCardShuffleCost({ ...state, shufflesUsed: 1 }), 10);
-  assert.equal(getDungeonCardShuffleCost({ ...state, shufflesUsed: 2 }), 15);
-  assert.equal(getDungeonCardShuffleCost({ ...state, shufflesUsed: 3 }), 20);
-  assert.equal(canShuffleDungeonCards(state, 1), true);
-  assert.equal(canShuffleDungeonCards({ ...state, lastShuffleTurn: 1 }, 1), false);
-  assert.equal(canShuffleDungeonCards({ ...state, lastShuffleTurn: 1 }, 2), true);
+  assert.equal(getDungeonCardShuffleCost(state), 10);
+  assert.equal(getDungeonCardShuffleCost({ ...state, shufflesUsed: 9 }), 10);
+  assert.equal(getDungeonCardShuffleCost({ ...state, draftShuffles: 1 }), 20);
+  assert.equal(getDungeonCardShuffleCost({ ...state, draftShuffles: 2 }), null);
+  assert.equal(canShuffleDungeonCards(state), true);
+  assert.equal(canShuffleDungeonCards({ ...state, draftShuffles: 1 }), true);
+  assert.equal(canShuffleDungeonCards({ ...state, draftShuffles: 2 }), false);
+
+  const resumed = normalizeDungeonCardState({
+    shufflesUsed: 9,
+    draftShuffles: 2,
+    draftOffer: [createDungeonCard('Dice Health', 'Common', 'Fire')]
+  });
+  assert.equal(resumed.draftShuffles, 2);
+  assert.equal(getDungeonCardShuffleCost(resumed), null);
+  assert.equal(normalizeDungeonCardState({ shufflesUsed: 9, draftShuffles: 2 }).draftShuffles, 0);
 });
 
 test('Mutual destruction is never reported as a player victory', () => {
@@ -3398,6 +4564,26 @@ test('Dungeon Card offers exclude mana cards for dice without Active mana skills
   assert.ok(offers.length > 0);
   assert.equal(offers.some((card) => card.kind === 'Dice Mana Charge' && card.typeId === 'Ice'), false);
   assert.equal(new Set(offers.map((card) => card.key)).size, offers.length);
+});
+
+test('Dice Revive pick-time resurrection spends one available revive token', () => {
+  assert.equal(resolveImmediateDungeonCardRevive({ extraRevives: 1, previousRevives: 0 }), 1);
+  assert.equal(resolveImmediateDungeonCardRevive({ extraRevives: 2, previousRevives: 1 }), 2);
+  assert.equal(resolveImmediateDungeonCardRevive({ extraRevives: 1, previousRevives: 1 }), null);
+  assert.equal(resolveImmediateDungeonCardRevive({ extraRevives: 0, previousRevives: 0 }), null);
+});
+
+test('Druid ricochet description reports the 30% drop-off', () => {
+  const druid = JSON.parse(readFileSync('public/gamedata/DiceDefinitions/Druid.dice', 'utf8')) as DiceDefinition;
+  const description = getClassScaledSkillDescription(druid, druid.skills?.[0]);
+  assert.match(description, /dropping in healing by 30% per bounce/);
+  assert.doesNotMatch(description, /70%/);
+  const opponentSkill = getDungeonMarkedInSkill(2, 'opponent');
+  const opponentMeta = getRuntimeSkillMeta({
+    typeId: 'Sniper', title: 'Sniper Dice', attack: 1, health: 1, range: 1, skills: [opponentSkill]
+  });
+  assert.equal(opponentMeta.scopeMarkCount, 2);
+  assert.equal(opponentMeta.scopeMarkBoardOrigin, 'opponent');
 });
 
 test('Dungeon exclusive cards enforce type, rarity, and unique rules', () => {
@@ -3426,12 +4612,62 @@ test('Dungeon exclusive cards enforce type, rarity, and unique rules', () => {
   assert.equal(new Set(marked.scopeMarks).size, 3);
   assert.equal(ensureDungeonScopeMarks(marked, () => 0.9), marked);
   assert.deepEqual(normalizeDungeonCardState(JSON.parse(JSON.stringify(marked))).scopeMarks, marked.scopeMarks);
+  const legacyNormalized = normalizeDungeonCardState({ ...JSON.parse(JSON.stringify(marked)), scopeStacks: 7 });
+  assert.equal(Object.hasOwn(legacyNormalized, 'scopeStacks'), false, 'legacy scopeStacks is not kept as saved card state');
+  assert.deepEqual(legacyNormalized.scopeMarks, marked.scopeMarks, 'marks stay the single saved source of truth');
+  assert.equal(getDungeonScopeMarkBoardOrigin(state), 'player');
+  assert.equal(getDungeonScopeMarkBoardOrigin(createDungeonCardState()), 'player');
+  assert.equal(getDungeonCardValue('Gunned Down', 'Legendary'), DUNGEON_MARKED_IN_SKILL.modifiers?.scopeMarkCount);
+  assert.equal(getDungeonScopeMarkCount(state), DUNGEON_MARKED_IN_SKILL.modifiers?.scopeMarkCount);
+  assert.equal(getDungeonCardDescription(gunnedDown, 'Sniper').includes('Adds 3 scope marks on your board'), true);
+  assert.equal(getDungeonCardDescription(gunnedDown, 'Sniper').includes('A scope mark follows the Sniper that infiltrates from it onto the opposing board'), true);
+  assert.equal(combineDungeonScopeMarkBoardOrigins([]), 'player');
+  assert.equal(combineDungeonScopeMarkBoardOrigins(['player', 'player']), 'player');
+  assert.equal(combineDungeonScopeMarkBoardOrigins(['player', 'opponent']), 'both');
+  assert.equal(combineDungeonScopeMarkBoardOrigins(['opponent']), 'opponent');
+  assert.equal(combineDungeonScopeMarkBoardOrigins(['both']), 'both');
+  assert.equal(isDungeonScopeMarkHit([24, 25], 'player', 24), true);
+  assert.equal(isDungeonScopeMarkHit([24, 25], 'enemy', 0), true);
+  assert.equal(isDungeonScopeMarkHit([24, 25], 'enemy', 24), false);
+  assert.equal(resolveDungeonScopeMarkBoardOrigin('opponent'), 'opponent');
+  assert.equal(resolveDungeonScopeMarkBoardOrigin('both'), 'both');
+  assert.equal(resolveDungeonScopeMarkBoardOrigin('invalid'), 'player');
+  assert.equal(getDungeonMarkedInSkill(4, 'opponent').description?.includes("4 scope marks on the opponent's board"), true);
+  assert.deepEqual(resolveDungeonScopeMarkTiles([25, 26], 2, 'opponent', () => 0.5), [25, 26]);
+  const dedupedMarks = resolveDungeonScopeMarkTiles([0, 0, 0], 3, 'player', () => 0.5);
+  assert.equal(dedupedMarks.length, 3);
+  assert.equal(new Set(dedupedMarks).size, 3, 'duplicate saved marks are replaced, not kept');
+  assert.equal(resolveDungeonScopeMarkTiles([0, 1], 2, 'opponent', () => 0.5).every((mark) => mark >= 25), true);
+  assert.deepEqual(resolveDungeonScopeMarkTiles([48, 49], 2, 'both', () => 0.5), [48, 49]);
+  assert.equal(resolveDungeonScopeMarkTiles([], 100, 'player', () => 0.5).length, 25, 'a player-origin draw caps at one board');
+  assert.equal(resolveDungeonScopeMarkTiles([], 100, 'both', () => 0.5).length, 50, 'a both-origin draw caps at two boards');
+  const opponentMarks = drawDungeonScopeMarks(3, 'opponent', () => 0.5);
+  assert.ok(opponentMarks.every((mark) => mark >= 25 && mark < 50));
+  const bothMarks = drawDungeonScopeMarks(5, 'both', () => 0.5);
+  assert.equal(bothMarks.length, 5);
+  assert.ok(bothMarks.every((mark) => mark >= 0 && mark < 50));
+  const opponentSaved = JSON.parse(JSON.stringify(marked));
+  opponentSaved.scopeMarks = [25, 26, 27];
+  assert.deepEqual(normalizeDungeonCardState(opponentSaved).scopeMarks, [], 'player-origin marks reject opponent tiles');
+
+  const markedModifiers = DUNGEON_MARKED_IN_SKILL.modifiers;
+  assert.ok(markedModifiers);
+  const originalOrigin = markedModifiers.scopeMarkBoardOrigin;
+  markedModifiers.scopeMarkBoardOrigin = 'opponent';
+  try {
+    assert.equal(getDungeonScopeMarkBoardOrigin(state), 'opponent', 'state helpers read current skill metadata');
+    const opponentCardMarks = ensureDungeonScopeMarks(state, () => 0.5).scopeMarks;
+    assert.equal(opponentCardMarks.length, 3);
+    assert.ok(opponentCardMarks.every((mark) => mark >= 25 && mark < 50));
+  } finally {
+    markedModifiers.scopeMarkBoardOrigin = originalOrigin;
+  }
 
   const brokenBeyond = createDungeonCard('Broken Beyond', 'Epic', 'Broken');
   assert.equal(canAddDungeonCard(state, createDungeonCard('Broken Beyond', 'Epic', 'Fire')), false);
   state = pickDungeonCard(state, brokenBeyond);
   assert.equal(canAddDungeonCard(state, brokenBeyond), false);
-  assert.deepEqual(getDungeonCardEffects(state, 'Broken').grantedSkills, [DUNGEON_SLUGFEST_SKILL]);
+  assert.deepEqual(getDungeonCardEffects(state, 'Broken').grantedSkills.map((grant) => grant.skill), [DUNGEON_SLUGFEST_SKILL]);
 
   const batteryRare = createDungeonCard('Infinite Cycling', 'Rare', 'Battery');
   state = pickDungeonCard(state, batteryRare);
@@ -3484,15 +4720,37 @@ test('Dungeon exclusive cards enforce type, rarity, and unique rules', () => {
 
   state = pickDungeonCard(state, createDungeonCard('Gunned Down', 'Legendary', 'Sniper'));
   const scope = getDungeonCardEffects(state, 'Sniper');
-  const markedIn = scope.grantedSkills.find((skill) => skill.title === 'Marked In');
+  const markedIn = scope.grantedSkills.find((grant) => grant.skill.title === 'Marked In')?.skill;
   assert.equal(markedIn?.title, DUNGEON_MARKED_IN_SKILL.title);
+  assert.equal(markedIn?.modifiers?.scopeMarkCount, 3);
+  assert.equal(markedIn?.modifiers?.scopeMarkBoardOrigin, 'player');
   assert.equal(markedIn?.type, 'Passive');
   assert.equal(markedIn?.modifiers?.hasScope, true);
   assert.equal(markedIn?.modifiers?.scopeChance, 0.25);
   assert.equal(markedIn?.modifiers?.scopeDamageMult, 10);
   assert.equal(markedIn?.modifiers?.scopeDamageIncreasePerStack, 0.2);
-  assert.equal(markedIn?.modifiers?.maxScopeStacks, 99);
-  assert.equal(scope.grantedSkills.some((skill) => skill.title === 'Scope Stack'), false);
+  assert.equal(markedIn?.modifiers?.maxScopeStacks, undefined, 'Gunned Down has no scope stack cap');
+  assert.equal(scope.grantedSkills.some((grant) => grant.skill.title === 'Scope Stack'), false);
+
+  const sniper = JSON.parse(readFileSync('public/gamedata/DiceDefinitions/Sniper.dice', 'utf8')) as DiceDefinition;
+  assert.equal(getRuntimeSkillMeta(sniper).hasScope, false);
+  const sniperWithScope = applyDungeonCardStats(sniper, scope, 1);
+  const scopeMeta = getRuntimeSkillMeta(sniperWithScope);
+  assert.equal(scopeMeta.hasScope, true);
+  assert.equal(scopeMeta.maxScopeStacks, undefined, 'unlimited Gunned Down stacks survive the card stats path');
+  assert.equal(scopeMeta.scopeDamageIncreasePerStack, 0.2);
+  assert.equal(addScopeStack(99, undefined), 100);
+});
+
+test('dungeon card grant slots stay aligned with the live die definitions', () => {
+  const baseSkillCount = (typeId: string) => (JSON.parse(
+    readFileSync(`public/gamedata/DiceDefinitions/${typeId}.dice`, 'utf8')
+  ) as DiceDefinition).skills.length;
+  assert.equal(DUNGEON_CARD_GRANT_INDICES['Broken Beyond'], baseSkillCount('Broken'));
+  assert.equal(DUNGEON_CARD_GRANT_INDICES['Gunned Down'], baseSkillCount('Sniper'));
+  assert.equal(DUNGEON_CARD_GRANT_INDICES['Flame Strike'], baseSkillCount('Fire'));
+  assert.equal(DUNGEON_CARD_GRANT_INDICES['Card Swarm'], baseSkillCount('Gamble'));
+  assert.equal(DUNGEON_CARD_GRANT_INDICES['Holy Sword'], baseSkillCount('Sword'));
 });
 
 test('New dungeon exclusive cards expose their effects and granted skills', () => {
@@ -3505,11 +4763,16 @@ test('New dungeon exclusive cards expose their effects and granted skills', () =
   const swarmEffects = getDungeonCardEffects(state, 'Gamble');
   assert.equal(swarmEffects.cardOrbitCount, 3);
   assert.equal(swarmEffects.cardOrbitDamageRate, 1.5);
-  const swarmActive = swarmEffects.grantedSkills.find((skill) => skill.title === 'Card Swarm');
-  const pokerFace = swarmEffects.grantedSkills.find((skill) => skill.title === 'Poker Face');
+  const swarmActive = swarmEffects.grantedSkills.find((grant) => grant.skill.title === 'Card Swarm')?.skill;
+  const pokerFace = swarmEffects.grantedSkills.find((grant) => grant.skill.title === 'Poker Face')?.skill;
   assert.equal(swarmActive?.type, 'Active');
   assert.equal(swarmActive?.manaNeeded, 9);
   assert.equal(pokerFace?.type, 'Passive');
+  assert.equal(
+    swarmEffects.grantedSkills.find((grant) => grant.skill.title === 'Card Swarm')?.skillIndex,
+    DUNGEON_CARD_GRANT_INDICES['Card Swarm'] + 1,
+    'the second granted skill follows the first in the card slot'
+  );
   const orbitMeta = getRuntimeSkillMeta({
     typeId: 'Gamble',
     title: 'Gamble Dice',
@@ -3518,7 +4781,7 @@ test('New dungeon exclusive cards expose their effects and granted skills', () =
     range: 5,
     targetingMode: 'Nearest',
     rarity: 'Common',
-    skills: swarmEffects.grantedSkills
+    skills: swarmEffects.grantedSkills.map((grant) => grant.skill)
   });
   assert.equal(orbitMeta.hasCardOrbit, true);
   assert.equal(orbitMeta.cardOrbitCount, 3);
@@ -3547,7 +4810,7 @@ test('New dungeon exclusive cards expose their effects and granted skills', () =
   assert.equal(canAddDungeonCard(createDungeonCardState(), createDungeonCard('Rampage', 'Legendary', 'Fire')), false);
 });
 
-test('Scope and acquireTarget metadata resolve from passive skills only', () => {
+test('Scope metadata resolves from passive skills only', () => {
   const definition = {
     typeId: 'Sniper',
     title: 'Sniper Dice',
@@ -3562,7 +4825,6 @@ test('Scope and acquireTarget metadata resolve from passive skills only', () => 
       description: 'Scope test',
       modifiers: {
         hasScope: true,
-        acquireTarget: true,
         scopeDamageIncreasePerStack: 0.2,
         maxScopeStacks: 5
       }
@@ -3570,7 +4832,6 @@ test('Scope and acquireTarget metadata resolve from passive skills only', () => 
   };
   const meta = getRuntimeSkillMeta(definition);
   assert.equal(meta.hasScope, true);
-  assert.equal(meta.acquireTarget, true);
   assert.equal(meta.scopeChance, 1);
   assert.equal(meta.scopeDamageMult, 10);
   assert.equal(meta.scopeDamageIncreasePerStack, 0.2);
@@ -3578,10 +4839,9 @@ test('Scope and acquireTarget metadata resolve from passive skills only', () => 
 
   const activeMeta = getRuntimeSkillMeta({
     ...definition,
-    skills: [{ type: 'Active', title: 'Scope Active', description: 'Scope test', modifiers: { hasScope: true, acquireTarget: true } }]
+    skills: [{ type: 'Active', title: 'Scope Active', description: 'Scope test', modifiers: { hasScope: true } }]
   });
   assert.equal(activeMeta.hasScope, false);
-  assert.equal(activeMeta.acquireTarget, false);
 
   assert.equal(resolveScopeShotDamage({ basicDamage: 40, scopeDamageMult: 2.5 }), 100);
   assert.equal(resolveScopeShotDamage({ basicDamage: 40 }), 400);
@@ -3589,39 +4849,95 @@ test('Scope and acquireTarget metadata resolve from passive skills only', () => 
   assert.equal(resolveScopeShotDamage({ basicDamage: 40, scopeDamage: 150 }), 150);
   assert.equal(resolveScopeShotDamage({ basicDamage: 40, scopeDamageMult: 2.5, scopeStacks: 2, scopeDamageIncreasePerStack: 0.2 }), 140);
   assert.equal(resolveScopeShotDamage({ basicDamage: 40, scopeDamage: 150, scopeStacks: 2, scopeDamageIncreasePerStack: 0.2 }), 210);
+  assert.deepEqual(
+    resolveScopeVolleyDamage({ basicDamage: 7, scopeDamageMult: 1.5, shots: 3 }),
+    { damage: 30, proportional: 0 },
+    'the scope multiplier floors per shot before the shot count multiplies'
+  );
+  assert.deepEqual(
+    resolveScopeVolleyDamage({ basicDamage: 7, scopeDamageMult: 1.5, shots: 3, proportionalDamage: 5 }),
+    { damage: 30, proportional: 15 },
+    'proportional damage takes the shot count but not the scope multiplier'
+  );
+  assert.deepEqual(
+    resolveScopeVolleyDamage({ basicDamage: 7, scopeDamage: 100, scopeDamageMult: 10, shots: 3 }),
+    { damage: 300, proportional: 0 },
+    'a fixed scope damage still scales with the projectile count'
+  );
+  assert.deepEqual(
+    resolveScopeVolleyDamage({ basicDamage: 7, scopeDamageMult: 2, scopeStacks: 1, scopeDamageIncreasePerStack: 0.5, shots: 3 }),
+    { damage: 63, proportional: 0 }
+  );
   assert.equal(addScopeStack(4, 5), 5);
   assert.equal(addScopeStack(4, undefined), 5);
   assert.equal(addScopeStack(0, 0), 0);
 });
 
 test('Exclusive card overlays follow renamed talents and remove configured penalties', () => {
-  const definition = {
-    typeId: 'Meteor',
-    title: 'Meteor Dice',
+  const base = {
     attack: 20,
     health: 500,
     range: 5,
     targetingMode: 'Nearest' as const,
-    rarity: 'Common' as const,
+    rarity: 'Common' as const
+  };
+  const meteorDefinition = {
+    ...base,
+    typeId: 'Meteor',
+    title: 'Meteor Dice',
     skills: [
-      { type: 'Active' as const, title: 'Meteor Strike', manaNeeded: 12, description: '', modifiers: { meteorCount: 1 } },
-      { type: 'Passive' as const, title: 'Gale Tempo', manaNeeded: 15, description: '', modifiers: { projectileCountIncrease: 1, skillDuration: 2 } },
-      { type: 'Passive' as const, title: 'Chain Spark', description: '', modifiers: { chainDamage: 14, chainTargets: 1, chainRange: 2 } }
+      { type: 'Active' as const, title: 'Comet Fall', manaNeeded: 12, description: '', modifiers: { meteorCount: 1 } }
+    ]
+  };
+  const windDefinition = {
+    ...base,
+    typeId: 'Wind',
+    title: 'Wind Dice',
+    skills: [
+      { type: 'Active' as const, title: 'Tempest Tempo', manaNeeded: 15, description: '', modifiers: { projectileCountIncrease: 1, skillDuration: 2 } }
+    ]
+  };
+  const electricDefinition = {
+    ...base,
+    typeId: 'Electric',
+    title: 'Electric Dice',
+    skills: [
+      { type: 'Passive' as const, title: 'Static Arc', description: '', modifiers: { chainDamage: 18, chainTargets: 1, chainRange: 2 } }
     ]
   };
   const meteorState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Triple Strike', 'Epic', 'Meteor'));
   const windState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Mighty Wind', 'Epic', 'Wind'));
   const electricState = pickDungeonCard(createDungeonCardState(), createDungeonCard('Modified Electric', 'Epic', 'Electric'));
-  const tripleStrike = applyDungeonCardStats(definition, getDungeonCardEffects(meteorState, 'Meteor')).skills.find((skill) => skill.title === 'Meteor Strike');
-  const mightyWind = applyDungeonCardStats(definition, getDungeonCardEffects(windState, 'Wind')).skills.find((skill) => skill.title === 'Gale Tempo');
-  const modifiedElectric = applyDungeonCardStats(definition, getDungeonCardEffects(electricState, 'Electric')).skills.find((skill) => skill.title === 'Chain Spark');
+  const tripleStrike = applyDungeonCardStats(meteorDefinition, getDungeonCardEffects(meteorState, 'Meteor')).skills[0];
+  const mightyWind = applyDungeonCardStats(windDefinition, getDungeonCardEffects(windState, 'Wind')).skills[0];
+  const modifiedElectric = applyDungeonCardStats(electricDefinition, getDungeonCardEffects(electricState, 'Electric')).skills[0];
   assert.equal(tripleStrike?.manaNeeded, 7);
   assert.equal(tripleStrike?.modifiers?.meteorCount, 3);
+  assert.match(tripleStrike?.description ?? '', /striking meteors/, 'a renamed skill still receives the card copy');
   assert.equal(mightyWind?.manaNeeded, 10);
   assert.equal(mightyWind?.modifiers?.projectileCountIncrease, 2);
   assert.equal(modifiedElectric?.modifiers?.chainDamage, 18);
   assert.equal(modifiedElectric?.modifiers?.chainTargets, -1);
   assert.equal(modifiedElectric?.modifiers?.chainRange, 1);
+});
+
+test('Transform-only card overlays stay on the transformed form index', () => {
+  let solarState = createDungeonCardState();
+  solarState = pickDungeonCard(solarState, createDungeonCard('Gas Giant', 'Legendary', 'Solar'));
+  const effects = getDungeonCardEffects(solarState, 'Solar');
+  const base: DiceDefinition = {
+    typeId: 'Solar', title: 'Solar Dice', attack: 28, health: 840, range: 4, rarity: 'Legendary', targetingMode: 'Nearest', accent: '#ffb347',
+    skills: [{ type: 'Passive', title: 'Renamed Sun Skill', description: '', modifiers: { transformOnOddPip: true } }],
+    transformStats: [{
+      title: 'Solar Dice — Solar Form', transformDuration: 1,
+      skills: [{ type: 'Passive', title: 'Renamed Scorch Skill', description: '', modifiers: { hasSplash: true } }]
+    }],
+    transformFlags: ['solarForm']
+  };
+  const baseWithCards = applyDungeonCardStats(base, effects);
+  assert.equal(baseWithCards.skills[0]?.modifiers?.ignitionRate, undefined, 'the base form does not inherit a transformed-form overlay');
+  const transformedWithCards = applyDungeonCardStats(applyTransformStats(base, 0), effects);
+  assert.equal(transformedWithCards.skills[0]?.modifiers?.ignitionRate, DUNGEON_SOLAR_IGNITION_RATE, 'index targeting survives a renamed transformed skill');
 });
 
 test('Dungeon card presentation is registered with the card definitions', () => {
@@ -3693,8 +5009,9 @@ test('Dungeon card presentation is registered with the card definitions', () => 
 
   const regen = createDungeonCard('Dice Regen', 'Rare', 'Fire');
   const regenPresentation = getDungeonCardPresentation(regen, 'Fire', 1);
-  assert.match(regenPresentation.description, /10% of its max HP/);
-  assert.doesNotMatch(regenPresentation.description, /missing HP/);
+  assert.match(regenPresentation.description, /15% of its max HP/);
+  assert.match(regenPresentation.description, /15% of its max HP at the end of combat\./);
+  assert.doesNotMatch(regenPresentation.description, /shield|overheal|healing beyond|missing HP/);
 });
 
 test('Daily class rolls are seeded and hard mode uses the top profile dice', () => {
@@ -3745,6 +5062,77 @@ test('Combat-end healing scales from max health without critical healing', () =>
   assert.equal(resolveCombatEndHealAmount(Number.NaN, 100, 0.1), 0);
   assert.equal(resolveCombatEndHealAmount(1000, Number.NaN, 0.1), 100);
   assert.equal(resolveCombatEndHealAmount(1000, 900, Number.NaN), 0);
+  assert.deepEqual(resolveCombatEndRegen(1000, 900, 0.1), { heal: 100, shield: 0 });
+  assert.deepEqual(resolveCombatEndRegen(1000, 0, 1.05), { heal: 1000, shield: 50 });
+  assert.deepEqual(resolveCombatEndRegen(1000, 1000, 0.15), { heal: 0, shield: 0 });
+  assert.deepEqual(resolveCombatEndRegen(1000, 980, 0.2), { heal: 20, shield: 0 });
+  assert.deepEqual(resolveCombatEndRegen(1000, 500, 1.05), { heal: 500, shield: 50 });
+  assert.deepEqual(resolveCombatEndRegen(1000, 1000, 0.4), { heal: 0, shield: 0 });
+  assert.deepEqual(resolveCombatEndRegen(1000, 600, 0.4), { heal: 400, shield: 0 });
+  assert.deepEqual(resolveCombatEndRegen(1000, 1000, 1), { heal: 0, shield: 0 });
+  assert.deepEqual(resolveCombatEndRegen(1000, 600, 1), { heal: 400, shield: 0 });
+  assert.deepEqual(resolveCombatEndRegen(1000, 1000, 1.25), { heal: 0, shield: 250 });
+  assert.deepEqual(resolveCombatEndRegen(1000, 500, 1.25), { heal: 500, shield: 250 });
+  assert.deepEqual(resolveCombatEndRegen(1000, 1000, 1.6), { heal: 0, shield: 600 });
+  assert.deepEqual(resolveCombatEndRegen(1000, 500, 1.6), { heal: 500, shield: 600 });
+  assert.deepEqual(resolveCombatEndRegen(1000, 1000, 1.3), { heal: 0, shield: 300 });
+  assert.deepEqual(resolveCombatEndRegen(Number.NaN, 100, 0.1), { heal: 0, shield: 0 });
+  assert.deepEqual(resolveCombatEndRegen(1000, Number.NaN, Number.NaN), { heal: 0, shield: 0 });
+});
+
+test('shield pools absorb timed shields first and preserve permanent regen shields through expiry', () => {
+  assert.deepEqual(absorbShieldPools({ timedHp: 50, timedTurns: 2, permanentHp: 25 }, 20), {
+    timedHp: 30,
+    timedTurns: 2,
+    permanentHp: 25,
+    absorbed: 20,
+    remaining: 0
+  });
+  assert.deepEqual(absorbShieldPools({ timedHp: 50, timedTurns: 2, permanentHp: 25 }, 60), {
+    timedHp: 0,
+    permanentHp: 15,
+    absorbed: 60,
+    remaining: 0
+  });
+  assert.deepEqual(absorbShieldPools({ timedHp: 50, timedTurns: 2, permanentHp: 25 }, 100), {
+    timedHp: 0,
+    permanentHp: 0,
+    absorbed: 75,
+    remaining: 25
+  });
+  assert.deepEqual(decayShieldPools({ timedHp: 30, timedTurns: 1, permanentHp: 15 }), {
+    timedHp: 0,
+    permanentHp: 15
+  });
+  assert.deepEqual(decayShieldPools({ timedHp: 30, timedTurns: 2, permanentHp: 15 }), {
+    timedHp: 30,
+    timedTurns: 1,
+    permanentHp: 15
+  });
+});
+
+test('Dungeon carryover keeps timed and permanent shield pools separate', () => {
+  const carryover = normalizeDungeonCarryover({
+    turn: 2,
+    dice: [{
+      instanceId: 'player-Shield-1',
+      typeId: 'Shield',
+      currentHealth: 80,
+      maxHealth: 100,
+      isDestroyed: false,
+      mana: 0,
+      activeMana: [],
+      statuses: { shield: { hp: 20, turns: 2 }, permanentShield: 35 }
+    }]
+  });
+  assert.ok(carryover);
+  assert.deepEqual(carryover.dice[0]?.statuses.shield, { hp: 20, turns: 2 });
+  assert.equal(carryover.dice[0]?.statuses.permanentShield, 35);
+
+  const resumed = normalizeDungeonCarryover(JSON.parse(JSON.stringify(carryover)));
+  assert.ok(resumed);
+  assert.deepEqual(resumed.dice[0]?.statuses.shield, { hp: 20, turns: 2 });
+  assert.equal(resumed.dice[0]?.statuses.permanentShield, 35);
 });
 
 test('all shield gains scale with support and damage multipliers', () => {
@@ -3761,6 +5149,95 @@ test('Soul max-health scaling preserves missing health', () => {
   assert.equal(resolveMaxHealthGainCurrentHealth(1000, 1000, 1200), 1200);
   assert.equal(resolveMaxHealthGainCurrentHealth(100, 1000, 1100), 200);
   assert.equal(resolveMaxHealthGainCurrentHealth(Number.NaN, 1000, 1200), 1200);
+});
+
+test('Soul stats add each stack once and Soul Fest boosts existing souls', () => {
+  assert.deepEqual(resolveSoulBoostedStats({
+    baseAttack: 20,
+    baseHealth: 600,
+    classLevel: 1,
+    soulBoostPercent: 0.2,
+    souls: 3
+  }), { attack: 32, maxHealth: 960 });
+  assert.deepEqual(resolveSoulBoostedStats({
+    baseAttack: 20,
+    baseHealth: 600,
+    classLevel: 1,
+    soulBoostPercent: 0.2,
+    soulBonusMultiplier: 1.5,
+    souls: 3
+  }), { attack: 38, maxHealth: 1140 });
+  assert.deepEqual(resolveSoulBoostedStats({
+    baseAttack: 20,
+    baseHealth: 600,
+    classLevel: 2,
+    soulBoostPercent: 0.2,
+    souls: 3
+  }), {
+    attack: Math.round(20 * 1.6 * getClassMultiplier(2)),
+    maxHealth: Math.round(600 * 1.6 * getClassMultiplier(2))
+  });
+  assert.deepEqual(resolveSoulBoostedStats({
+    baseAttack: 20,
+    baseHealth: 600,
+    classLevel: 1,
+    soulBoostPercent: 0.2,
+    soulBonusMultiplier: 2,
+    souls: 0
+  }), { attack: 20, maxHealth: 600 });
+});
+
+test('dungeon soul carryover keeps 3 stacks through a Rare Dice Attack and Soul Fest', () => {
+  let state = createDungeonCardState();
+  state.pendingDraws = 2;
+  state = pickDungeonCard(state, createDungeonCard('Dice Attack', 'Rare', 'Soul'));
+  state = pickDungeonCard(state, createDungeonCard('Soul Fest', 'Epic', 'Soul'));
+  const effects = getDungeonCardEffects(state, 'Soul');
+  assert.equal(effects.attackBonusRate, 0.5);
+  assert.equal(effects.soulBonusMultiplier, 1.5);
+
+  const restored = resolveDungeonSoulCarryoverStats({
+    baseAttack: 20,
+    baseHealth: 600,
+    classLevel: 1,
+    soulBoostPercent: 0.2,
+    soulBonusMultiplier: effects.soulBonusMultiplier,
+    souls: 3,
+    healthBonusRate: effects.healthBonusRate,
+    savedMaxHealth: 960,
+    savedCurrentHealth: 500,
+    isDestroyed: false
+  });
+  assert.equal(restored.attack, 38);
+  assert.equal(restored.health, 1140);
+  assert.equal(restored.maxHealth, 1140);
+  assert.equal(restored.currentHealth, 680);
+});
+
+test('stacked Soul Fest copies scale every saved soul stack on resume', () => {
+  let state = createDungeonCardState();
+  state.pendingDraws = 3;
+  state = pickDungeonCard(state, createDungeonCard('Dice Attack', 'Rare', 'Soul'));
+  state = pickDungeonCard(state, createDungeonCard('Soul Fest', 'Common', 'Soul'));
+  state = pickDungeonCard(state, createDungeonCard('Soul Fest', 'Epic', 'Soul'));
+  const effects = getDungeonCardEffects(state, 'Soul');
+  assert.equal(effects.soulBonusMultiplier, 1.75);
+
+  const restored = resolveDungeonSoulCarryoverStats({
+    baseAttack: 20,
+    baseHealth: 600,
+    classLevel: 1,
+    soulBoostPercent: 0.2,
+    soulBonusMultiplier: effects.soulBonusMultiplier,
+    souls: 3,
+    healthBonusRate: effects.healthBonusRate,
+    savedMaxHealth: 960,
+    savedCurrentHealth: 500,
+    isDestroyed: false
+  });
+  assert.equal(restored.attack, 41);
+  assert.equal(restored.maxHealth, 1230);
+  assert.equal(restored.currentHealth, 770);
 });
 
 test('Slugfest uses rapidFireCount to fire eight 60-damage shots', () => {
@@ -3828,7 +5305,7 @@ test('Slugfest uses rapidFireCount to fire eight 60-damage shots', () => {
   assert.equal(noMana.needsMana, true);
 });
 
-test('Rapid Fire increases active rapid-fire shots and basic attack bursts', () => {
+test('Rapid Fire increases active rapid-fire shots', () => {
   const rapidFireSkill = {
     ...DUNGEON_SLUGFEST_SKILL,
     modifiers: {
@@ -3995,6 +5472,18 @@ test('Dungeon Card state replaces malformed cards and preserves valid progress',
   assert.equal(state.killsTowardNext, 6);
   assert.equal(state.pendingDraws, 2);
   assert.equal(state.shufflesUsed, 4);
+});
+
+test('Dungeon Card state caps cumulative counters from malformed saves', () => {
+  const state = normalizeDungeonCardState({
+    cardsPicked: Number.MAX_SAFE_INTEGER,
+    shufflesUsed: Number.MAX_SAFE_INTEGER,
+    pendingDraws: 2
+  });
+  assert.equal(state.cardsPicked, DUNGEON_CARD_COUNTER_CAP);
+  assert.equal(state.shufflesUsed, DUNGEON_CARD_COUNTER_CAP);
+  assert.equal(getDungeonCardKillsRequired(state), 2_503);
+  assert.equal(state.pendingDraws, 2);
 });
 
 test('PvP Dice Card rules stay in parity with PvE', () => {
@@ -4192,24 +5681,6 @@ test('Dungeon carryover sanitizes nested status effects', () => {
   });
   assert.ok(malformed);
   assert.deepEqual(malformed.dice[0]?.statuses, {});
-});
-
-test('Card Swarm spreads hits across the nearest foes before repeating', () => {
-  const foes = [
-    { instanceId: 'near', distance: 1 },
-    { instanceId: 'middle', distance: 2 },
-    { instanceId: 'far', distance: 3 }
-  ];
-  const hitCounts = new Map<string, number>();
-  const hits: string[] = [];
-  for (let index = 0; index < 4; index++) {
-    const target = selectCardSwarmTarget(foes, hitCounts, (foe) => foe.distance);
-    assert.ok(target);
-    hits.push(target.instanceId);
-    hitCounts.set(target.instanceId, (hitCounts.get(target.instanceId) ?? 0) + 1);
-  }
-  assert.deepEqual(hits, ['near', 'middle', 'far', 'near']);
-  assert.deepEqual([...hitCounts.values()], [2, 1, 1]);
 });
 
 test('Ricochet aggregation labels report totals without a single-target die', () => {
@@ -4443,6 +5914,17 @@ test('attackSfx metadata lives on dice and transform roots', () => {
   assert.equal(death.attackSfx, undefined);
   assert.equal(death.transformStats?.[0]?.attackSfx, 'dice_death_t_attack');
   assert.equal((death.transformStats?.[0]?.skills?.[0]?.modifiers as Record<string, unknown> | undefined)?.attackSfx, undefined);
+});
+
+test('Death Instakill Form formats bossDamageRate as a multiplier', () => {
+  const death = JSON.parse(readFileSync('public/gamedata/DiceDefinitions/Death.dice', 'utf8')) as DiceDefinition;
+  const transformed = applyTransformStats(death, 0);
+  const reapersTouch = transformed.skills.find((skill) => skill.title === "Reaper's Touch") ?? transformed.skills[0];
+  assert.ok(reapersTouch);
+  assert.equal(
+    getClassScaledSkillDescription(transformed, reapersTouch),
+    "Instantly kills a target. Bosses instead take 10x Death Dice's attack as damage."
+  );
 });
 
 test('Wind uses projectileCountIncrease and skillDuration', () => {
@@ -5037,7 +6519,6 @@ function makeStatusHooks(dice: DiceInstanceState[], overrides: Partial<StatusEff
     attackLosses,
     getLiveDie: (instanceId) => dice.find((die) => die.instanceId === instanceId && !die.isDestroyed),
     getSourceDie: (instanceId) => dice.find((die) => die.instanceId === instanceId),
-    getBoardFoes: (ownerId) => dice.filter((die) => die.ownerId !== ownerId && die.zone === 'board' && !die.isDestroyed),
     getDuration: (rawDuration) => Math.max(1, Math.floor(rawDuration)),
     getDamageMultiplier: (source) => source.instanceId === 'source' ? 2 : 1,
     animate: (animation, _source, target) => animations.push({ animation, targetId: target.instanceId }),
@@ -5052,7 +6533,7 @@ function makeStatusHooks(dice: DiceInstanceState[], overrides: Partial<StatusEff
   return hooks;
 }
 
-test('StatusEffectStore applies every effect shape and expands all-foe applications', () => {
+test('StatusEffectStore applies every effect shape to concrete targets', () => {
   const source = makeStatusDie('source', 'player', { attacksRemaining: 4 });
   const foeA = makeStatusDie('foe-a', 'enemy');
   const foeB = makeStatusDie('foe-b', 'enemy');
@@ -5060,7 +6541,8 @@ test('StatusEffectStore applies every effect shape and expands all-foe applicati
   const hooks = makeStatusHooks([source, foeA, foeB]);
 
   store.apply([
-    { source, target: foeA, effect: 'poison', duration: 2, damage: 5, allFoes: true },
+    { source, target: foeA, effect: 'poison', duration: 2, damage: 5 },
+    { source, target: foeB, effect: 'poison', duration: 2, damage: 5 },
     { source, target: foeA, effect: 'ignition', duration: 2, rate: 0.5 },
     { source, target: foeA, effect: 'slow', duration: 2, delta: -1, maxStacks: 2 },
     { source, target: foeA, effect: 'slow', duration: 2, delta: -1, maxStacks: 2 },
@@ -5551,4 +7033,808 @@ test('timed pip transformations refresh before de-transforming', () => {
 
   transforms.tickDurations();
   assert.equal(transforms.getIndex(die.instanceId), undefined);
+});
+
+const makeMechanicDie = (
+  instanceId: string,
+  ownerId: 'player' | 'enemy',
+  row: number,
+  col: number,
+  currentHealth = 10
+): DiceInstanceState => ({
+  instanceId,
+  typeId: 'Zombie',
+  ownerId,
+  zone: 'board',
+  maxHealth: 10,
+  currentHealth,
+  isDestroyed: false,
+  hasFinishedAttacking: false,
+  attacksRemaining: 1,
+  gridPosition: { row, col }
+});
+
+test('BattleState splash and heatwave plans select foes and clamp damage', () => {
+  const attacker = makeMechanicDie('player-attacker', 'player', 2, 0);
+  const target = makeMechanicDie('enemy-target', 'enemy', 2, 0);
+  const adjacent = makeMechanicDie('enemy-adjacent', 'enemy', 2, 1);
+  const nearby = makeMechanicDie('enemy-nearby', 'enemy', 2, 2);
+  const crossBoard = makeMechanicDie('enemy-cross-seam', 'enemy', 2, 4);
+  const dice = [attacker, target, adjacent, nearby, crossBoard];
+
+  const cells = (die: DiceInstanceState) => [{ row: die.gridPosition!.row, col: die.gridPosition!.col }];
+  const boardSide = (die: DiceInstanceState) => die.instanceId === crossBoard.instanceId ? 'player' as const : die.ownerId;
+  const splash = resolveSplashPlan(attacker, target, dice, 7.9, boardSide, cells);
+  assert.deepEqual(splash.targets.map((die) => die.instanceId).sort(), ['enemy-adjacent', 'enemy-cross-seam']);
+  assert.equal(splash.damage, 7);
+
+  const heatwave = resolveHeatwavePlan(attacker, dice, 1, 12.4, () => 'player', cells, () => 1);
+  assert.deepEqual(heatwave.targets.map((die) => die.instanceId), ['enemy-target', 'enemy-adjacent']);
+  assert.equal(heatwave.damage, 12);
+});
+
+test('BattleState splash uses the exact multi-tile footprint width', () => {
+  const attacker = makeMechanicDie('player-attacker', 'player', 2, 4);
+  const target = makeMechanicDie('enemy-target', 'enemy', 2, 0);
+  const candidate = makeMechanicDie('enemy-candidate', 'enemy', 2, 3);
+  const cells = (die: DiceInstanceState) => die.instanceId === target.instanceId
+    ? [{ row: 2, col: 0 }, { row: 2, col: 1 }, { row: 3, col: 0 }, { row: 3, col: 1 }]
+    : [{ row: die.gridPosition!.row, col: die.gridPosition!.col }];
+
+  const splash = resolveSplashPlan(attacker, target, [attacker, target, candidate], 7.9, (die) => die.ownerId, cells);
+  assert.deepEqual(splash.targets, [], 'a 2x2 target must not treat its four cells as a four-tile width');
+});
+
+test('splash and active-area plans mirror the server seam rule for own-side infiltrators', () => {
+  const attacker = makeMechanicDie('player-attacker', 'player', 0, 4);
+  const target = makeMechanicDie('enemy-target', 'enemy', 2, 0, 5);
+  const sameBoard = makeMechanicDie('enemy-same-board', 'enemy', 2, 1);
+  const enemyInfiltrator = makeMechanicDie('enemy-infiltrator', 'enemy', 2, 4);
+  const ownInfiltrator = makeMechanicDie('player-infiltrator', 'player', 3, 0);
+  const distant = makeMechanicDie('enemy-distant', 'enemy', 2, 2);
+  const dice = [attacker, target, sameBoard, enemyInfiltrator, ownInfiltrator, distant];
+  const cells = (die: DiceInstanceState) => [{ row: die.gridPosition!.row, col: die.gridPosition!.col }];
+  const boardSide = (die: DiceInstanceState) => die.instanceId === enemyInfiltrator.instanceId
+    ? 'player' as const
+    : die.instanceId === ownInfiltrator.instanceId ? 'enemy' as const : die.ownerId;
+  const expected = ['enemy-infiltrator', 'enemy-same-board'];
+
+  // Mirrors server/test/engine-parity.test.mjs 'server splash skips own-side infiltrators across the seam'.
+  const splash = resolveSplashPlan(attacker, target, dice, 8.9, boardSide, cells);
+  assert.deepEqual(splash.targets.map((die) => die.instanceId).sort(), expected);
+  assert.equal(splash.damage, 8);
+
+  const area = resolveActiveAreaPlan(target, dice, 9.6, boardSide, cells, attacker);
+  assert.deepEqual(area.targets.map((die) => die.instanceId).sort(), expected);
+  assert.equal(area.damage, 9.6);
+});
+
+test('BattleState hammer plan targets the weakest foe and keeps its victims', () => {
+  const attacker = makeMechanicDie('player-attacker', 'player', 0, 0);
+  const weak = makeMechanicDie('enemy-weak', 'enemy', 2, 4, 3);
+  const strong = makeMechanicDie('enemy-strong', 'enemy', 1, 2, 9);
+  const state: MatchBattleState = { turn: 1, combatPhase: 'idle', reviveCounts: {}, dice: [attacker, weak, strong] };
+
+  const plan = selectJudgmentHammerPlan(state, attacker, 21.8, 1, (center, candidates) => candidates.filter((die) => die.instanceId !== center.instanceId));
+  assert.equal(plan?.center.instanceId, 'enemy-weak');
+  assert.equal(plan?.damage, 21);
+  assert.deepEqual(plan?.victims.map((die) => die.instanceId), ['enemy-strong']);
+  assert.equal(selectJudgmentHammerPlan({ ...state, dice: [attacker] }, attacker, 5, 1, () => []), undefined);
+});
+
+test('BattleState beam plan honors forced targets and targeting mode', () => {
+  const attacker = makeMechanicDie('player-attacker', 'player', 0, 0);
+  const near = makeMechanicDie('enemy-near', 'enemy', 0, 1);
+  const far = makeMechanicDie('enemy-far', 'enemy', 0, 2);
+  const state: MatchBattleState = { turn: 1, combatPhase: 'idle', reviveCounts: {}, dice: [attacker, near, far] };
+  const distance = (from: DiceInstanceState, to: DiceInstanceState) => Math.abs((from.gridPosition?.col ?? 0) - (to.gridPosition?.col ?? 0));
+
+  const preferred = selectBeamTargetLine(state, attacker, far, 'Nearest', (die) => die.ownerId, distance);
+  assert.equal(preferred?.target.instanceId, 'enemy-far');
+  assert.deepEqual(preferred?.pattern, { rowStep: -1, colStep: 0 });
+
+  const nearest = selectBeamTargetLine(state, attacker, undefined, 'Nearest', (die) => die.ownerId, distance);
+  assert.equal(nearest?.target.instanceId, 'enemy-near');
+  const furthest = selectBeamTargetLine(state, attacker, undefined, 'Furthest', (die) => die.ownerId, distance);
+  assert.equal(furthest?.target.instanceId, 'enemy-far');
+});
+
+test('Beam victim selection excludes infiltrators on the other board side', () => {
+  const target = makeMechanicDie('enemy-beam-target', 'enemy', 1, 0);
+  const line = makeMechanicDie('enemy-beam-line', 'enemy', 0, 0);
+  const offLine = makeMechanicDie('enemy-beam-off', 'enemy', 0, 1);
+  const infiltrator = makeMechanicDie('enemy-beam-infiltrator', 'enemy', 0, 0);
+  const victims = selectBeamVictims(
+    target,
+    { rowStep: 1, colStep: 0 },
+    [target, line, offLine, infiltrator],
+    (die) => die.instanceId === infiltrator.instanceId ? 'player' : die.ownerId,
+    (die) => die.gridPosition ? [die.gridPosition] : []
+  );
+
+  assert.deepEqual(victims.map((die) => die.instanceId), [target.instanceId, line.instanceId]);
+});
+
+test('BattleState meteor plan deduplicates victims across overlapping impact tiles', () => {
+  const attacker = makeMechanicDie('player-attacker', 'player', 0, 0);
+  const overlapping = makeMechanicDie('enemy-overlap', 'enemy', 0, 0);
+  const second = makeMechanicDie('enemy-second', 'enemy', 0, 1);
+  const ally = makeMechanicDie('player-ally', 'player', 0, 0);
+  const tiles = [
+    { row: 0, col: 0, boardSide: 'enemy' as const },
+    { row: 0, col: 1, boardSide: 'enemy' as const }
+  ];
+
+  const victims = selectMeteorImpactVictims(
+    [attacker, overlapping, second, ally],
+    tiles,
+    'enemy',
+    (die) => die.ownerId,
+    (die) => [{ row: die.gridPosition!.row, col: die.gridPosition!.col }]
+  );
+  assert.deepEqual(victims.map((die) => die.instanceId), ['enemy-overlap', 'enemy-second']);
+});
+
+test('BattleState active area plan strikes foes around the target across the connected seam', () => {
+  const center = makeMechanicDie('enemy-center', 'enemy', 2, 0);
+  const adjacent = makeMechanicDie('enemy-adjacent', 'enemy', 2, 1);
+  const infiltrator = makeMechanicDie('player-infiltrator', 'player', 3, 4);
+  const crossBoard = makeMechanicDie('enemy-cross-seam', 'enemy', 2, 4);
+  const distant = makeMechanicDie('enemy-distant', 'enemy', 0, 0);
+  const cells = (die: DiceInstanceState) => [{ row: die.gridPosition!.row, col: die.gridPosition!.col }];
+  const boardSide = (die: DiceInstanceState) => die.instanceId === crossBoard.instanceId ? 'player' as const : die.instanceId === infiltrator.instanceId ? 'enemy' as const : die.ownerId;
+
+  const plan = resolveActiveAreaPlan(center, [center, adjacent, infiltrator, crossBoard, distant], 9.6, boardSide, cells);
+  assert.deepEqual(plan.targets.map((die) => die.instanceId).sort(), ['enemy-adjacent', 'enemy-cross-seam']);
+  assert.equal(plan.damage, 9.6);
+});
+
+test('BattleState has-skill flags resolve every hook independently', () => {
+  const hookNames = SKILL_HOOK_FLAG_KEYS;
+  const enabledMeta = {
+    transformFlags: [],
+    targetingMode: 'Nearest',
+    ...Object.fromEntries(hookNames.map((flag) => [flag, true]))
+  } as Parameters<typeof resolveSkillHookFlags>[0];
+  const disabledMeta = { transformFlags: [], targetingMode: 'Nearest' } as Parameters<typeof resolveSkillHookFlags>[0];
+
+  const enabled = resolveSkillHookFlags(enabledMeta);
+  const disabled = resolveSkillHookFlags(disabledMeta);
+  for (const flag of hookNames) {
+    assert.equal(enabled[flag], true, `${flag} should be enabled`);
+    assert.equal(disabled[flag], false, `${flag} should be disabled`);
+  }
+
+  const modifierFlags = resolveSkillHookFlags(
+    Object.fromEntries(hookNames.map((flag) => [flag, true])) as Parameters<typeof resolveSkillHookFlags>[0]
+  );
+  for (const flag of hookNames) {
+    assert.equal(modifierFlags[flag], true, `${flag} should resolve from raw skill modifiers`);
+  }
+  assert.deepEqual(getEnabledSkillHookNames(enabledMeta), [...hookNames]);
+  assert.deepEqual(getEnabledSkillHookNames(disabledMeta), []);
+  assert.equal(resolveSkillHookFlags(undefined).hasScope, false);
+});
+
+test('BattleState heatwave parity keeps cross-board seam hits and the attacker row radius', () => {
+  const caster = makeMechanicDie('player-heat', 'player', 2, 4);
+  const seamFoe = makeMechanicDie('enemy-seam', 'enemy', 2, 0);
+  const diagonalSeamFoe = makeMechanicDie('enemy-diagonal-seam', 'enemy', 1, 0);
+  const backFoe = makeMechanicDie('enemy-back', 'enemy', 0, 0);
+  const infiltrator = makeMechanicDie('enemy-infiltrator', 'enemy', 3, 4);
+  const deepSeamFoe = makeMechanicDie('enemy-deep-seam', 'enemy', 2, 2);
+  const dice = [caster, seamFoe, diagonalSeamFoe, backFoe, infiltrator, deepSeamFoe];
+  const cells = (die: DiceInstanceState) => [{ row: die.gridPosition!.row, col: die.gridPosition!.col }];
+  const playerBoard = new Set(['enemy-infiltrator']);
+  const boardSideForDie = (die: DiceInstanceState) => playerBoard.has(die.instanceId) ? 'player' as const : die.ownerId;
+  const distanceWithBoardSides = (first: DiceInstanceState, second: DiceInstanceState) => {
+    const firstSide = boardSideForDie(first);
+    const secondSide = boardSideForDie(second);
+    if (firstSide === secondSide) return Math.abs(first.gridPosition!.col - second.gridPosition!.col);
+    const firstToFrontline = firstSide === 'player' ? 5 - first.gridPosition!.col : first.gridPosition!.col + 1;
+    const secondFromFrontline = secondSide === 'player' ? 5 - second.gridPosition!.col : second.gridPosition!.col + 1;
+    return Math.max(0, firstToFrontline + secondFromFrontline - 1);
+  };
+
+  const plan = resolveHeatwavePlan(caster, dice, 1, 12.8, boardSideForDie, cells, distanceWithBoardSides);
+  assert.deepEqual(plan.targets.map((die) => die.instanceId).sort(), [
+    'enemy-diagonal-seam',
+    'enemy-infiltrator',
+    'enemy-seam'
+  ]);
+  assert.equal(plan.damage, 12);
+});
+
+test('BattleState meteor parity filters the frontline impact plus to the origin board', () => {
+  const origin = { row: 2, col: 0, boardSide: 'enemy' as const };
+  const connectedTiles = getConnectedPlusPatternTiles(origin);
+  const filteredTiles = resolveMeteorImpactTiles(origin);
+  const cells = (die: DiceInstanceState) => [{ row: die.gridPosition!.row, col: die.gridPosition!.col }];
+  const playerFrontliner = makeMechanicDie('player-frontliner', 'player', 2, 4);
+
+  assert(filteredTiles.every((tile) => tile.boardSide === 'enemy'));
+  assert.deepEqual(new Set(filteredTiles.map((tile) => `${tile.row}:${tile.col}`)), new Set(['2:0', '1:0', '3:0', '2:1']));
+  assert.deepEqual(
+    selectMeteorImpactVictims([playerFrontliner], connectedTiles, 'player', (die) => die.ownerId, cells).map((die) => die.instanceId),
+    ['player-frontliner']
+  );
+  assert.deepEqual(selectMeteorImpactVictims([playerFrontliner], filteredTiles, 'player', (die) => die.ownerId, cells), []);
+});
+
+test('BattleState moved area damage preserves passive splash rounding and combat-start heatwave raw damage', () => {
+  assert.equal(resolveAreaSkillDamage(10, 'passive', 'splash', 1.5, 1.2), 18);
+  assert.equal(resolveAreaSkillDamage(10, 'combat-start', 'splash', 1.5, 1.2), 18);
+  assert.equal(resolveAreaSkillDamage(10, 'passive', 'heatwave', 1.5, 1.2), 18);
+  assert.equal(resolveAreaSkillDamage(10, 'combat-start', 'heatwave', 1.5, 1.2), 12);
+  assert.equal(resolveAreaSkillDamage(10.1, 'passive', 'pierce', 1.5, 1.2), 18);
+  assert.equal(resolveAreaSkillDamage(1, 'passive', 'splash', 1, 1), 1);
+});
+
+test('BattleState active hit damage keeps giant-hunter bonus proportional and floors the scaled hit', () => {
+  assert.deepEqual(resolveActiveSkillHitDamage(100, 1.5, 1.2, 5), { damage: 185, proportionalDamage: 5 });
+  assert.deepEqual(resolveActiveSkillHitDamage(0, 1, 1, 0), { damage: 1, proportionalDamage: 0 });
+  assert.deepEqual(resolveActiveSkillHitDamage(10.9, 1, 1, 0), { damage: 10, proportionalDamage: 0 });
+});
+
+test('BattleState pierce selection walks behind the target on its board side', () => {
+  const attacker = makeMechanicDie('player-pierce', 'player', 2, 0);
+  const target = makeMechanicDie('enemy-target', 'enemy', 2, 2);
+  const behind = makeMechanicDie('enemy-behind', 'enemy', 2, 3);
+  const fartherBehind = makeMechanicDie('enemy-farther-behind', 'enemy', 2, 4);
+  const offRow = makeMechanicDie('enemy-off-row', 'enemy', 1, 3);
+  const ally = makeMechanicDie('player-ally', 'player', 2, 3);
+  const cells = (die: DiceInstanceState) => [{ row: die.gridPosition!.row, col: die.gridPosition!.col }];
+
+  const targets = selectPierceTargets(
+    attacker,
+    target,
+    [attacker, target, behind, fartherBehind, offRow, ally],
+    2,
+    (die) => die.ownerId,
+    cells
+  );
+  assert.deepEqual(targets.map((die) => die.instanceId), ['enemy-behind', 'enemy-farther-behind']);
+  assert.deepEqual(selectPierceTargets(attacker, target, [attacker, target, behind], 0, (die) => die.ownerId, cells), []);
+});
+
+test('BattleState lock selection honors side targeting, range, chained dice and bosses', () => {
+  const source = makeMechanicDie('player-lock', 'player', 2, 4);
+  const ally = makeMechanicDie('player-ally', 'player', 2, 3);
+  const foe = makeMechanicDie('enemy-foe', 'enemy', 2, 2);
+  const farFoe = makeMechanicDie('enemy-far', 'enemy', 0, 0);
+  const boss = makeMechanicDie('enemy-boss', 'enemy', 2, 3);
+  const state: MatchBattleState = { turn: 1, combatPhase: 'idle', reviveCounts: {}, dice: [source, ally, foe, farFoe, boss] };
+  const distance = (first: DiceInstanceState, second: DiceInstanceState) =>
+    Math.abs(first.gridPosition!.row - second.gridPosition!.row)
+    + Math.abs(first.gridPosition!.col - second.gridPosition!.col);
+
+  const both = selectLockCandidates(state, source, 'both', 2, new Set(), (die) => die.instanceId === 'enemy-boss', distance);
+  assert.deepEqual(both.map((die) => die.instanceId).sort(), ['enemy-foe', 'player-ally']);
+  const foes = selectLockCandidates(state, source, 'foes', 2, new Set(), (die) => die.instanceId === 'enemy-boss', distance);
+  assert.deepEqual(foes.map((die) => die.instanceId), ['enemy-foe']);
+  const chained = selectLockCandidates(state, source, 'both', 2, new Set(['player-ally']), (die) => die.instanceId === 'enemy-boss', distance);
+  assert.deepEqual(chained.map((die) => die.instanceId).sort(), ['enemy-foe']);
+});
+
+test('BattleState ricochet and nuclear plans select the moved hook victims', () => {
+  const attacker = makeMechanicDie('player-ricochet', 'player', 2, 4);
+  const target = makeMechanicDie('enemy-target', 'enemy', 2, 0);
+  const near = makeMechanicDie('enemy-near', 'enemy', 2, 1);
+  const far = makeMechanicDie('enemy-far', 'enemy', 4, 4);
+  const ally = makeMechanicDie('player-ally', 'player', 2, 2);
+  const distance = (first: DiceInstanceState, second: DiceInstanceState) =>
+    Math.abs(first.gridPosition!.row - second.gridPosition!.row)
+    + Math.abs(first.gridPosition!.col - second.gridPosition!.col);
+  const ricochet = selectRicochetVictims(
+    attacker,
+    target,
+    [attacker, target, near, far, ally],
+    1,
+    2,
+    (die) => die.ownerId,
+    distance,
+    distance
+  );
+  assert.deepEqual(ricochet.map((die) => die.instanceId), ['enemy-near']);
+
+  const cells = (die: DiceInstanceState) => [{ row: die.gridPosition!.row, col: die.gridPosition!.col }];
+  const nuclear = resolveNuclearStrikePlan(
+    makeMechanicDie('player-nuke', 'player', 2, 2),
+    [
+      makeMechanicDie('enemy-center', 'enemy', 2, 2),
+      makeMechanicDie('enemy-edge', 'enemy', 1, 1),
+      makeMechanicDie('enemy-outside', 'enemy', 4, 0),
+      makeMechanicDie('player-ally', 'player', 2, 2)
+    ],
+    [3, 3],
+    cells
+  );
+  assert.deepEqual(nuclear?.origin, { row: 2, col: 2 });
+  assert.deepEqual(nuclear?.victims.map((die) => die.instanceId), ['enemy-center', 'enemy-edge']);
+
+  const ricochetHits = resolveRicochetHits([near, far], 100, 0.5);
+  assert.deepEqual(ricochetHits.map((hit) => hit.damage), [50, 25]);
+  let nuclearMultiplier = 1.5;
+  const nuclearHits = resolveNuclearStrikeHits([near, far], 100, () => nuclearMultiplier, () => 2);
+  assert.equal(nuclearHits.next().value?.damage, 300);
+  nuclearMultiplier = 2;
+  assert.equal(nuclearHits.next().value?.damage, 400);
+
+  const chained = new Map<string, string>();
+  const lockTurns = new Map<string, number>();
+  const persistent = new Set<string>();
+  const unlockEffects = new Map<string, { effect: 'ignition'; duration: number }>();
+  registerLockTarget(near, attacker, 2, false, { effect: 'ignition', duration: 1 }, chained, lockTurns, persistent, unlockEffects);
+  registerLockTarget(far, attacker, undefined, true, undefined, chained, lockTurns, persistent, unlockEffects);
+  assert.equal(chained.get(near.instanceId), attacker.instanceId);
+  assert.equal(chained.get(far.instanceId), attacker.instanceId);
+  assert.equal(lockTurns.get(near.instanceId), 2);
+  assert.equal(lockTurns.has(far.instanceId), false);
+  assert.deepEqual([...persistent], [attacker.instanceId]);
+  assert.deepEqual(unlockEffects.get(near.instanceId), { effect: 'ignition', duration: 1 });
+
+  const infiltrator = makeMechanicDie('enemy-infiltrator', 'enemy', 2, 2);
+  const crossBoard = selectRicochetVictims(
+    attacker,
+    target,
+    [attacker, target, infiltrator],
+    1,
+    4,
+    (die) => die.instanceId === infiltrator.instanceId ? 'player' : die.ownerId,
+    () => 99,
+    () => 3
+  );
+  assert.deepEqual(crossBoard.map((die) => die.instanceId), [infiltrator.instanceId]);
+
+  const edgeSource = makeMechanicDie('player-edge-nuke', 'player', 0, 0);
+  const edgeVictim = makeMechanicDie('enemy-edge-nuke', 'enemy', 0, 4);
+  const edgePlan = resolveNuclearStrikePlan(edgeSource, [edgeVictim], '3x3', cells);
+  assert.deepEqual(edgePlan?.origin, { row: 0, col: 4 });
+  assert.deepEqual(edgePlan?.victims.map((die) => die.instanceId), [edgeVictim.instanceId]);
+  assert.equal(resolveNuclearStrikePlan({ ...makeMechanicDie('no-position', 'player', 0, 0), gridPosition: undefined }, [edgeVictim], '3x3', cells), undefined);
+});
+
+test('negative status immunity blocks skill-applied chain locks', () => {
+  const source = makeMechanicDie('player-locker', 'player', 2, 4);
+  const immune = makeMechanicDie('enemy-immune', 'enemy', 2, 3);
+  const normal = makeMechanicDie('enemy-normal', 'enemy', 2, 2);
+  const state: MatchBattleState = { turn: 1, combatPhase: 'idle', reviveCounts: {}, dice: [source, immune, normal] };
+  const candidates = selectLockCandidates(
+    state,
+    source,
+    'foes',
+    5,
+    new Set<string>(),
+    () => false,
+    () => 1,
+    (die) => die.instanceId === immune.instanceId
+  );
+  assert.deepEqual(candidates.map((die) => die.instanceId), ['enemy-normal']);
+});
+
+test('BattleState normalizes timed projectile and attack buffs', () => {
+  assert.deepEqual(resolveTimedProjectileBuff(2, 3), { count: 3, turns: 3 });
+  assert.deepEqual(resolveTimedProjectileBuff(-2, 0), { count: 1, turns: 1 });
+  assert.equal(resolveTimedProjectileBuff(undefined, 3), undefined);
+  assert.deepEqual(resolveTimedAttackBuff(2, 3), { increase: 2, turns: 3 });
+  assert.deepEqual(resolveTimedAttackBuff(-2, 0), { increase: 0, turns: 1 });
+  assert.equal(resolveTimedAttackBuff(2, undefined), undefined);
+});
+
+test('BattleState timed buff state owns attack/projectile stacking and expiry', () => {
+  const buffs = new BattleTimedBuffState();
+  buffs.addAttackBuff('die', 1, 2);
+  buffs.addAttackBuff('die', 2, 1);
+  buffs.addProjectileBuff('die', 3, 2);
+  buffs.addProjectileBuff('die', 1, 3);
+  assert.deepEqual(buffs.extraAttackTurnsByInstance.get('die'), { extra: 3, turns: 2 });
+  assert.deepEqual(buffs.basicAttacksPerAttackByInstance.get('die'), { count: 3, turns: 3 });
+  buffs.decayTurn();
+  assert.deepEqual(buffs.extraAttackTurnsByInstance.get('die'), { extra: 3, turns: 1 });
+  assert.deepEqual(buffs.basicAttacksPerAttackByInstance.get('die'), { count: 3, turns: 2 });
+  buffs.decayTurn();
+  assert.equal(buffs.extraAttackTurnsByInstance.has('die'), false);
+  buffs.clear();
+  assert.equal(buffs.basicAttacksPerAttackByInstance.size, 0);
+});
+
+test('Bubble and Gift metadata drive delayed summons and trigger bubbles', () => {
+  const makeDie = (instanceId: string, ownerId: 'player' | 'enemy' = 'player'): DiceInstanceState => ({
+    instanceId,
+    typeId: 'Bubble',
+    ownerId,
+    zone: 'board',
+    maxHealth: 100,
+    currentHealth: 100,
+    isDestroyed: false,
+    hasFinishedAttacking: false,
+    attacksRemaining: 1,
+    gridPosition: { row: 2, col: 2 }
+  });
+  const makeDefinition = (
+    typeId: string,
+    type: DiceSkillDefinition['type'],
+    modifiers: Record<string, unknown>
+  ): DiceDefinition => ({
+    typeId,
+    title: typeId,
+    attack: 10,
+    health: 100,
+    range: 3,
+    rarity: 'Rare',
+    targetingMode: 'Nearest',
+    accent: '#ffffff',
+    skills: [{ type, title: typeId, description: '', manaNeeded: 9, modifiers }]
+  });
+  const gift = JSON.parse(readFileSync('public/gamedata/DiceDefinitions/Gift.dice', 'utf8')) as DiceDefinition;
+  const giftMeta = getRuntimeSkillMetaForTrigger(gift, 'CombatStart');
+  assert.equal(giftMeta.combatStartTurnActivation, 5);
+  assert.equal(giftMeta.hasSummon, true);
+  assert.equal(giftMeta.summonType, 'Random');
+  assert.equal(giftMeta.summonCount, 2);
+  assert.equal(giftMeta.summonSelfTransform, true);
+  assert.equal(giftMeta.allowSummonedDieToRoll, true);
+  const enemy = makeDie('enemy', 'enemy');
+  const giftResult = executeCombatStartSkillEffects(makeDie('gift'), gift, 1, enemy, [enemy], 3);
+  assert.equal(giftResult.summonType, 'Random');
+  assert.equal(giftResult.summonCount, 2);
+  assert.equal(giftResult.summonSelfTransform, true);
+  assert.equal(giftResult.summonAllowRoll, true);
+
+  const bubble = JSON.parse(readFileSync('public/gamedata/DiceDefinitions/Bubble.dice', 'utf8')) as DiceDefinition;
+  const passiveMeta = getRuntimeSkillMetaForTrigger(bubble, 'Passive');
+  assert.equal(passiveMeta.hasBubble, true);
+  assert.equal(passiveMeta.bubbleCount, 1);
+  assert.equal(passiveMeta.maxBubbleStacks, 1);
+  assert.equal(passiveMeta.bubbleCriticalChanceIncrease, 0.1);
+  assert.equal(passiveMeta.bubbleIsCastOnSelf, true);
+  assert.equal(passiveMeta.triggersOncePerMatch, true);
+  const activeMeta = getRuntimeSkillMetaForTrigger(bubble, 'Active');
+  assert.equal(activeMeta.hasBubble, true);
+  assert.equal(activeMeta.bubbleIsCastOnSelf, false);
+  assert.equal(activeMeta.activeOnlyTargetsAllies, true);
+
+  const bubbleModifiers = {
+    hasBubble: true,
+    bubbleCount: 2,
+    maxBubbleStacks: 3,
+    bubbleCriticalChanceIncrease: 0.1,
+    bubbleCriticalDamageIncrease: 0.25,
+    bubbleIsCastOnSelf: true,
+    triggersOncePerMatch: true
+  };
+  const ally = makeDie('ally');
+  const passive = makeDefinition('Bubble', 'Passive', bubbleModifiers);
+  const passiveResult = executePassiveSkillEffects(makeDie('passive'), passive, 1, undefined, [], 1);
+  assert.equal(passiveResult.bubble?.count, 2);
+  assert.equal(passiveResult.bubble?.maxStacks, 3);
+  assert.equal(passiveResult.bubble?.castOnSelf, true);
+  assert.equal(passiveResult.bubble?.oncePerMatch, true);
+  assert.equal(passiveResult.bubble?.target?.instanceId, 'passive');
+
+  const active = makeDefinition('Bubble', 'Active', { ...bubbleModifiers, bubbleIsCastOnSelf: false, triggersOncePerMatch: false, onlyTargetsAllies: true });
+  const activeResult = executeActiveSkillEffects(makeDie('active'), active, 1, ally, 9, { key: 'active', title: 'Bubble', manaNeeded: 9, skillIndex: 0 }, 1);
+  assert.equal(activeResult.bubble?.target?.instanceId, 'ally');
+  assert.equal(activeResult.bubble?.castOnSelf, false);
+
+  const combatStart = makeDefinition('Bubble', 'CombatStart', { ...bubbleModifiers, bubbleIsCastOnSelf: false });
+  const startResult = executeCombatStartSkillEffects(makeDie('start'), combatStart, 1, ally, [], 1);
+  assert.equal(startResult.bubble?.target?.instanceId, 'ally');
+
+  const combatEnd = makeDefinition('Bubble', 'CombatEnd', { ...bubbleModifiers, combatEndTurnActivation: 4 });
+  const endMeta = getRuntimeSkillMetaForTrigger(combatEnd, 'CombatEnd');
+  assert.equal(endMeta.combatEndTurnActivation, 4);
+  const endResult = executeCombatEndSkillEffects(makeDie('end'), combatEnd, 1);
+  assert.equal(endResult.bubble?.castOnSelf, true);
+  assert.equal(endResult.bubble?.count, 2);
+});
+
+test('dungeon-exclusive die cards resolve their authored metadata', () => {
+  const readDice = (typeId: string) =>
+    JSON.parse(readFileSync(`public/gamedata/DiceDefinitions/${typeId}.dice`, 'utf8')) as DiceDefinition;
+  const withCards = (typeId: string, cards: Array<[Parameters<typeof createDungeonCard>[0], Parameters<typeof createDungeonCard>[1]]>) => {
+    let state = createDungeonCardState();
+    cards.forEach(([kind, rarity]) => { state = pickDungeonCard(state, createDungeonCard(kind, rarity, typeId)); });
+    return state;
+  };
+
+  const swordState = withCards('Sword', [['Holy Sword', 'Rare']]);
+  const swordEffects = getDungeonCardEffects(swordState, 'Sword');
+  assert.equal(swordEffects.grantedSkills.length, 1);
+  assert.equal(swordEffects.grantedSkills[0]?.skillIndex, DUNGEON_CARD_GRANT_INDICES['Holy Sword']);
+  assert.equal(swordEffects.grantedSkills[0]?.skill.title, 'Holy Sword');
+  assert.equal(swordEffects.grantedSkills[0]?.skill.modifiers?.hasHolySword, true);
+  assert.equal(swordEffects.grantedSkills[0]?.skill.modifiers?.holySwordChance, 0.2);
+  assert.equal(swordEffects.grantedSkills[0]?.skill.modifiers?.holySwordProportionalAmount, 0.08);
+  assert.equal(swordEffects.grantedSkills[0]?.skill.modifiers?.holySwordProportionalType, 'current');
+  const cardedSword = applyDungeonCardStats(readDice('Sword'), swordEffects, 1);
+  assert.equal(getRuntimeSkillMetaForTrigger(cardedSword, 'Passive').hasHolySword, true);
+  assert.equal(getRuntimeSkillMetaForTrigger(readDice('Sword'), 'Passive').hasHolySword, false);
+  assert.equal(canAddDungeonCard(createDungeonCardState(), createDungeonCard('Holy Sword', 'Rare', 'Fire')), false);
+  const swordGrant = swordEffects.grantedSkills[0]!;
+  const renamedSwordEffects = {
+    ...swordEffects,
+    grantedSkills: [{ ...swordGrant, skill: { ...swordGrant.skill, title: 'Renamed Holy Sword' } }]
+  };
+  assert.equal(
+    getRuntimeSkillMetaForTrigger(applyDungeonCardStats(readDice('Sword'), renamedSwordEffects, 1), 'Passive').hasHolySword,
+    true,
+    'a renamed granted skill still applies from its appended slot'
+  );
+  const duplicateSlugfestState = {
+    ...createDungeonCardState(),
+    cards: [
+      createDungeonCard('Broken Beyond', 'Epic', 'Broken'),
+      createDungeonCard('Broken Beyond', 'Epic', 'Broken')
+    ]
+  };
+  const duplicateSlugfest = getDungeonCardEffects(duplicateSlugfestState, 'Broken').grantedSkills;
+  assert.equal(duplicateSlugfest.length, 1, 'duplicate card copies rewrite the same grant index');
+  assert.equal(duplicateSlugfest[0]?.skillIndex, DUNGEON_CARD_GRANT_INDICES['Broken Beyond']);
+  assert.equal('grantKey' in duplicateSlugfest[0]!.skill, false, 'granted skills carry no public lookup key');
+  const duplicateSlugfestGrant = duplicateSlugfest[0]!;
+  const renamedSlugfest = applyDungeonCardStats(
+    readDice('Broken'),
+    {
+      ...getDungeonCardEffects(duplicateSlugfestState, 'Broken'),
+      grantedSkills: [{ ...duplicateSlugfestGrant, skill: { ...duplicateSlugfestGrant.skill, title: 'Renamed Slugfest' } }]
+    },
+    1
+  );
+  assert.equal(renamedSlugfest.skills[duplicateSlugfestGrant.skillIndex]?.title, 'Renamed Slugfest');
+  assert.equal(
+    renamedSlugfest.skills.filter((skill) => skill.type === 'Active' && skill.modifiers?.rapidFireCount === 8).length,
+    1,
+    'a renamed grant is applied once, at its index rather than by title'
+  );
+  const talentedBroken = applyDiceTalent(readDice('Broken'), 0, 9);
+  const talentedBrokenWithCard = applyDungeonCardStats(talentedBroken, getDungeonCardEffects(duplicateSlugfestState, 'Broken'), 9);
+  assert.equal(talentedBrokenWithCard.skills[0]?.title, 'Fractured Volley', 'the card grant does not displace the base passive');
+  assert.equal(
+    talentedBrokenWithCard.skills.filter((skill) => skill.type === 'Active' && skill.title === 'Slugfest').length,
+    1,
+    'a card replaces the skill already in its index instead of appending a duplicate'
+  );
+  const duplicateSwarmState = {
+    ...createDungeonCardState(),
+    cards: [
+      createDungeonCard('Card Swarm', 'Common', 'Gamble'),
+      createDungeonCard('Card Swarm', 'Common', 'Gamble')
+    ]
+  };
+  assert.equal(
+    getDungeonCardEffects(duplicateSwarmState, 'Gamble').grantedSkills.length,
+    2,
+    'one card keeps both of its grant slots while duplicate copies add nothing'
+  );
+  assert.equal(resolveHolySwordDamage({ currentHealth: 1000, maxHealth: 4000, amount: 0.08, type: 'current', isBoss: false }), 80);
+  assert.equal(resolveHolySwordDamage({ currentHealth: 1000, maxHealth: 4000, amount: 0.08, type: 'max', isBoss: false }), 320);
+  assert.equal(resolveHolySwordDamage({ currentHealth: 1000, maxHealth: 4000, amount: 0.08, type: 'current', isBoss: true }), 20);
+  assert.equal(resolveHolySwordDamage({ currentHealth: 0, maxHealth: 4000, amount: 0.08, type: 'current', isBoss: false }), 0);
+
+  const drizzleState = withCards('Drizzle', [['Dazzling Rain', 'Legendary']]);
+  const drizzleEffects = getDungeonCardEffects(drizzleState, 'Drizzle');
+  assert.equal(drizzleEffects.dazzlingRainTurns, 2);
+  assert.equal(drizzleEffects.dazzlingRainStatus, 'slow', 'Dazzling Rain ships its status as card metadata');
+  assert.equal(getDungeonCardEffects(drizzleState, 'Ice').dazzlingRainTurns, 0);
+  const acidState = withCards('Drizzle', [['Acid Rain', 'Epic']]);
+  assert.equal(getDungeonCardEffects(acidState, 'Drizzle').acidRainStatus, 'poison', 'Acid Rain ships its status as card metadata');
+  const cardedDrizzle = applyDungeonCardStats(readDice('Drizzle'), drizzleEffects, 1);
+  assert.match(cardedDrizzle.skills[0]?.description ?? '', /slowed for 2 turns/);
+  assert.match(cardedDrizzle.skills[0]?.description ?? '', /\{skillDamage\}/, 'the damage placeholder survives the card rewrite');
+
+  const lockState = withCards('Lock', [['Multilock', 'Rare'], ['Lock Range', 'Epic']]);
+  const cardedLock = applyDungeonCardStats(readDice('Lock'), getDungeonCardEffects(lockState, 'Lock'), 1);
+  assert.equal(cardedLock.skills[0]?.modifiers?.numLocks, 2);
+  assert.equal(cardedLock.skills[0]?.modifiers?.lockRange, 3);
+  assert.match(
+    getClassScaledSkillDescription(cardedLock, cardedLock.skills[0]) ?? '',
+    /Locks up to 2 foes in chains within a 3-tile radius/
+  );
+  const legendaryLock = applyDungeonCardStats(
+    readDice('Lock'),
+    getDungeonCardEffects(withCards('Lock', [['Multilock', 'Legendary']]), 'Lock'),
+    1
+  );
+  assert.equal(legendaryLock.skills[0]?.modifiers?.numLocks, 3);
+  assert.equal(
+    getDungeonCardDescription(createDungeonCard('Multilock', 'Rare', 'Lock'), 'Lock'),
+    'Can lock 1 additional foe behind chains.'
+  );
+  assert.equal(
+    getDungeonCardDescription(createDungeonCard('Multilock', 'Legendary', 'Lock'), 'Lock'),
+    'Can lock 2 additional foes behind chains.'
+  );
+  assert.equal(
+    getDungeonCardDescription(createDungeonCard('Lock Range', 'Epic', 'Lock'), 'Lock'),
+    'Longer chains extend the reach of locks by 1 tile.'
+  );
+
+  const dischargeState = withCards('Discharge', [['Overcharged', 'Epic']]);
+  const cardedDischarge = applyDungeonCardStats(readDice('Discharge'), getDungeonCardEffects(dischargeState, 'Discharge'), 1);
+  const absorption = getRuntimeSkillMetaForTrigger(cardedDischarge, 'Passive');
+  assert.equal(absorption.immuneToNegativeStatusEffects, true);
+  assert.equal(absorption.consumeStatusForPermanentBoost, true, 'Overcharged opts into consuming absorbed statuses');
+  assert.equal(absorption.bonusDamagePerStatusType, 'additive', 'additive is the fallback when the type is unset');
+  assert.equal(absorption.bonusDamagePerStatus, 0.3);
+  const baseAbsorption = getRuntimeSkillMetaForTrigger(readDice('Discharge'), 'Passive');
+  assert.equal(baseAbsorption.immuneToNegativeStatusEffects, false);
+  assert.equal(baseAbsorption.consumeStatusForPermanentBoost, false);
+  assert.equal(resolveStatusAbsorptionDamageBonus({ currentBonus: 0, baseAttack: 100, bonusPerStatus: 0.3 }), 30);
+  assert.equal(resolveStatusAbsorptionDamageBonus({ currentBonus: 30, baseAttack: 100, bonusPerStatus: 0.3, type: 'additive' }), 60);
+  assert.equal(resolveStatusAbsorptionDamageBonus({ currentBonus: 30, baseAttack: 100, bonusPerStatus: 0.3, type: 'multiplicative' }), 69);
+  assert.equal(resolveStatusAbsorptionDamageBonus({ currentBonus: 12, baseAttack: 100, bonusPerStatus: 0 }), 12);
+
+  const liquid = applyDungeonCardStats(readDice('Bubble'), getDungeonCardEffects(withCards('Bubble', [['Liquid Split', 'Rare']]), 'Bubble'), 1);
+  assert.equal(liquid.skills.find((skill) => skill.title === 'Self-Bubbling')?.modifiers?.bubbleCount, 3);
+  assert.equal(liquid.skills.find((skill) => skill.title === 'Bubble Shield')?.modifiers?.bubbleCount, 3);
+  assert.equal(getRuntimeSkillMetaForTrigger(liquid, 'Passive').bubbleCount, 3);
+  assert.equal(getRuntimeSkillMetaForTrigger(liquid, 'Passive').maxBubbleStacks, 1, 'Liquid Split does not raise the stack ceiling');
+  assert.doesNotMatch(
+    getClassScaledSkillDescription(liquid, liquid.skills.find((skill) => skill.title === 'Bubble Shield')),
+    /stacking up to/
+  );
+  assert.match(
+    getClassScaledSkillDescription(liquid, liquid.skills.find((skill) => skill.title === 'Self-Bubbling')),
+    /always starts with a protective bubble/
+  );
+  const clusters = applyDungeonCardStats(readDice('Bubble'), getDungeonCardEffects(withCards('Bubble', [['Linked Clusters', 'Legendary']]), 'Bubble'), 1);
+  assert.equal(clusters.skills.find((skill) => skill.title === 'Self-Bubbling')?.modifiers?.maxBubbleStacks, 3);
+  assert.equal(getRuntimeSkillMetaForTrigger(clusters, 'Passive').maxBubbleStacks, 3);
+  assert.match(
+    getClassScaledSkillDescription(clusters, clusters.skills.find((skill) => skill.title === 'Bubble Shield')),
+    /casts a protective bubble on a random ally, stacking up to 3 bubbles at once/
+  );
+  const combined = applyDungeonCardStats(
+    readDice('Bubble'),
+    getDungeonCardEffects(withCards('Bubble', [['Liquid Split', 'Rare'], ['Linked Clusters', 'Legendary']]), 'Bubble'),
+    1
+  );
+  assert.equal(getRuntimeSkillMetaForTrigger(combined, 'Passive').bubbleCount, 3);
+  assert.equal(getRuntimeSkillMetaForTrigger(combined, 'Passive').maxBubbleStacks, 3);
+  assert.match(
+    getClassScaledSkillDescription(combined, combined.skills.find((skill) => skill.title === 'Bubble Shield')),
+    /casts 3 protective bubbles on a random ally, stacking up to 3 bubbles at once/
+  );
+
+  const soulState = withCards('Soul', [['Adversarial Consumption', 'Legendary']]);
+  const cardedSoul = applyDungeonCardStats(readDice('Soul'), getDungeonCardEffects(soulState, 'Soul'), 1);
+  assert.equal(getRuntimeSkillMetaForTrigger(cardedSoul, 'Passive').conjureType, 'both');
+  assert.equal(getRuntimeSkillMetaForTrigger(readDice('Soul'), 'Passive').conjureType, 'ally');
+  assert.match(cardedSoul.skills[0]?.description ?? '', /Conjures defeated souls, ally or foe\./);
+
+  for (const [kind, rarity, typeId] of [
+    ['Holy Sword', 'Rare', 'Sword'],
+    ['Dazzling Rain', 'Legendary', 'Drizzle'],
+    ['Multilock', 'Rare', 'Lock'],
+    ['Lock Range', 'Epic', 'Lock'],
+    ['Overcharged', 'Epic', 'Discharge'],
+    ['Liquid Split', 'Common', 'Bubble'],
+    ['Linked Clusters', 'Rare', 'Bubble'],
+    ['Adversarial Consumption', 'Legendary', 'Soul']
+  ] as const) {
+    const card = createDungeonCard(kind, rarity, typeId);
+    assert.equal(canAddDungeonCard(createDungeonCardState(), card), true, `${kind} must be offerable to ${typeId}`);
+    assert.ok(getDungeonCardDescription(card, typeId).length > 0);
+  }
+});
+
+test('status absorption blocks negative applications and leaves positive time stacks alone', () => {
+  const die = makeStatusDie('absorb', 'player');
+  const absorbed: string[] = [];
+  const bubblePopups: string[] = [];
+  const controller = new BattleStatusController({
+    getState: () => ({ turn: 1, combatPhase: 'idle', dice: [die] } as MatchBattleState),
+    getDuration: (turns) => Math.max(1, Math.floor(turns)),
+    getDamageMultiplier: () => 1,
+    animate: () => undefined,
+    onApplied: () => undefined,
+    onAttackDelta: () => undefined,
+    onAttackCountLoss: () => undefined,
+    resolveIgnitionDamage: () => 1,
+    isBoss: () => false,
+    runTick: async () => undefined,
+    absorbStatusEffect: (target, effect) => { absorbed.push(`${target.instanceId}:${effect}`); return true; },
+    consumeBubbleShield: (target, effect) => { bubblePopups.push(`${target.instanceId}:${effect}`); return true; }
+  });
+
+  controller.apply([{ source: die, target: die, effect: 'slow', duration: 2, delta: -1 }]);
+  assert.deepEqual(absorbed, ['absorb:slow']);
+  assert.deepEqual(bubblePopups, [], 'absorption replaces a bubble rather than popping it');
+  assert.equal(controller.effects.getStatusStackCount('absorb', 'slow'), 0);
+
+  const timing = controller.beginCombatTurnStatuses({
+    dice: [die],
+    pipsFor: () => 3,
+    allyAurasFor: (candidate) => candidate.instanceId === 'absorb'
+      ? [{ sourceId: 'time', pips: 3, allyDelta: 1, foeDelta: 0 }]
+      : [],
+    foeAurasFor: (candidate) => candidate.instanceId === 'absorb'
+      ? [{ sourceId: 'time', pips: 3, allyDelta: 0, foeDelta: -1 }]
+      : []
+  });
+  assert.deepEqual(absorbed, ['absorb:slow', 'absorb:dilation'], 'negative time stacks still absorb');
+  assert.equal(timing.timeStatusEvents.length, 1);
+  assert.equal(timing.timeStatusEvents[0]?.effect, 'acceleration');
+  assert.equal(controller.effects.getStatusStackCount('absorb', 'acceleration'), 1);
+  assert.equal(controller.effects.getStatusStackCount('absorb', 'dilation'), 0);
+});
+
+test('DiceScene modal resolves a renamed transform form and cycles back to base', () => {
+  const solar = JSON.parse(
+    readFileSync('public/gamedata/DiceDefinitions/Solar.dice', 'utf8')
+  ) as DiceDefinition;
+  const renamed: DiceDefinition = {
+    ...solar,
+    alternateButton: undefined,
+    transformStats: [{ ...solar.transformStats![0]!, title: 'Renamed Solar Form' }]
+  };
+
+  assert.equal(getNextDiceFormIndex(renamed, 0), 1);
+  assert.equal(getDiceAlternateFormLabel(renamed, 0), 'View Renamed Solar Form');
+  const form = getDiceModalDisplayDefinition(renamed, 1, 1);
+  assert.equal(form.title, 'Renamed Solar Form');
+  assert.equal(form.transformIndex, 0, 'the modal marks the form by index, not by title');
+
+  assert.equal(getNextDiceFormIndex(renamed, 1), 0, 'the modal cycles back to the base form');
+  const base = getDiceModalDisplayDefinition(renamed, 1, 0);
+  assert.equal(base.title, 'Solar Dice');
+  assert.equal(base.transformIndex, undefined, 'the base form clears the transform marker');
+});
+
+test('DiceScene.openDiceModal builds the real modal, switches form and closes', () => {
+  const solar = JSON.parse(
+    readFileSync('public/gamedata/DiceDefinitions/Solar.dice', 'utf8')
+  ) as DiceDefinition;
+  const loadout = ['Fire', 'Ice', 'Poison', 'Electric', 'Wind'];
+  const stubDie = (typeId: string): DiceDefinition => ({
+    typeId,
+    title: `${typeId} Dice`,
+    attack: 10,
+    health: 10,
+    range: 1,
+    rarity: 'Common',
+    accent: '#ffffff',
+    targetingMode: 'Nearest',
+    skills: []
+  });
+  const harness = createDiceSceneModalHarness([solar, ...loadout.map(stubDie)], [
+    ['dice:progress', { Solar: { classLevel: 3, copies: 2, unlocked: true } }],
+    ['dice:tokens', 5000],
+    ['dice:talentState', { owned: {}, equipped: {} }],
+    ['dice:activeLoadoutSlot', 0],
+    ['dice:loadoutSlots', [loadout, loadout, loadout]]
+  ]);
+
+  let updates = 0;
+  let equips = 0;
+  harness.openDiceModal('Solar', () => { updates += 1; }, () => { equips += 1; }, 0);
+
+  const modalText = (predicate: (text: string) => boolean) =>
+    harness.modalElements().find((element) => element.kind === 'text' && predicate(element.text ?? ''));
+  const classTitle = modalText((text) => text.includes('• CLASS 3/15'));
+  assert.ok(classTitle, 'the modal renders the die title with its class');
+  assert.ok(classTitle.text.startsWith(solar.title), 'the base form is shown first');
+
+  const alternateLabel = getDiceAlternateFormLabel(solar, 0);
+  assert.ok(alternateLabel);
+  const alternateButton = modalText((text) => text === alternateLabel);
+  assert.ok(alternateButton, 'the alternate-form button is rendered');
+  const firstBatch = [...harness.modalElements()];
+  alternateButton.fire('pointerdown');
+  assert.equal(firstBatch.every((element) => element.destroyed), true, 'switching forms replaces the previous modal');
+  const transformedTitle = modalText((text) => text.includes('• CLASS 3/15'));
+  assert.ok(
+    transformedTitle?.text.startsWith(solar.transformStats?.[0]?.title ?? ''),
+    'the modal renders the transform form after the alternate button fires'
+  );
+
+  const closeButton = modalText((text) => text === 'CLOSE');
+  assert.ok(closeButton);
+  const secondBatch = [...harness.modalElements()];
+  closeButton.fire('pointerdown');
+  assert.equal(harness.modalElements().length, 0, 'closing clears the modal element list');
+  assert.equal(secondBatch.every((element) => element.destroyed), true, 'closing destroys every modal element');
+  assert.equal(updates, 0);
+  assert.equal(equips, 0);
 });

@@ -9,6 +9,8 @@ export interface PlayerProfile {
   trophies: number;
   nameChangesUsed: number;
   createdAt?: string;
+  trophyRoadClaimed?: string[];
+  lastTrophyMatchId?: string;
   loginReward?: {
     startDate: string;
     claimedDays: number[];
@@ -69,6 +71,10 @@ export class ProfileStore {
         trophies: Math.max(0, Math.floor(Number(parsed.trophies ?? 0) || 0)),
         nameChangesUsed: Math.max(0, Math.floor(Number(parsed.nameChangesUsed ?? 0) || 0)),
         createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : undefined,
+        trophyRoadClaimed: Array.isArray(parsed.trophyRoadClaimed)
+          ? parsed.trophyRoadClaimed.filter((id): id is string => typeof id === 'string').slice(0, 100)
+          : undefined,
+        lastTrophyMatchId: typeof parsed.lastTrophyMatchId === 'string' ? parsed.lastTrophyMatchId : undefined,
         loginReward: parsed.loginReward
       };
     } catch {

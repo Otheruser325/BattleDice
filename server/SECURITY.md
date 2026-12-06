@@ -18,9 +18,9 @@ Scope: the Battle Dice browser client's Rivalis path, the new `server/` API, tic
 - Placement snapshots omit the opponent's dice and pips, and omit their class/talent maps, until combat resolves. A ready player's board is not disclosed to the opponent during placement.
 - A disconnected player keeps its session and match for a bounded reconnect grace period. A completed match is retained until every player receives its result or the match TTL expires, including across the disconnected-session grace window. The client obtains a fresh ticket before reconnecting; if no reconnect arrives, the server ends an active match with a server-derived result. The bounded server-side match record is restored on reconnect.
 - A reconnect from a different address cannot replace a live actor; same-address replacement kicks the older actor (`session_replaced`) while preserving lobby/match state, and queued profiles are rebound to the new actor. WebSocket upgrades verify the ticket's IP claim against the peer address, and each address has a concurrent-actor cap.
-- HTTP responses set `nosniff`, a restrictive CSP, no-store caching for identity/ticket responses, and exact-origin CORS. Credentials are enabled only for configured origins; no wildcard CORS is used.
+- HTTP responses set `nosniff`, a restrictive CSP without `unsafe-eval`, no-store caching for identity/ticket responses, and exact-origin CORS. Credentials are enabled only for configured origins; no wildcard CORS is used.
 - Ticket values are never logged by application code. Rivalis logs ticket fingerprints, not raw tickets.
-- The API is pinned to `@rivalis/core@6.0.0` to match the client's `@rivalis/browser@6.0.0`.
+- The API is pinned to `@rivalis/core@6.0.0`; the browser transport encodes the same `{ topic, payload }` frame envelope directly instead of using the protobufjs codegen in `@rivalis/browser`, which requires `script-src 'unsafe-eval'`.
 
 ## Residual findings
 

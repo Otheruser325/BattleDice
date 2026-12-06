@@ -19,5 +19,5 @@
     }
   ],
   "accent": "#9aa4b2",
-  "targetingMode": "Strongest"
+  "targetingMode": "Nearest"
 }

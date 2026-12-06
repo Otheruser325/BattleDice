@@ -1,4 +1,4 @@
-import type { DungeonModifier } from '../DungeonEvent';
+import type { DungeonModifier } from '../dungeon/DungeonEvent';
 
 export const CLASSIC_GAMEMODE: DungeonModifier = 'Classic';
 

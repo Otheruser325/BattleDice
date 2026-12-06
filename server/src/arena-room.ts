@@ -4,17 +4,20 @@ import type { ArenaActorData } from './auth.js';
 import {
   applyBoard,
   autoPlaceBoard,
+  autoPlaceBothBoards,
   createCombatSetup,
   currentWinner,
   getCombatFootprint,
   getPipMap,
-  healthWinner,
+  getReversePipMeta,
   resolveCombat,
   rollPips,
   toClientState,
   type CombatSetup
 } from './combat/engine.js';
+import { buildBoardSubmission, mirrorBoardColumn } from './combat/board-submission.js';
 import { diceCatalog } from './combat/catalog.js';
+import { buildCombatPresentation } from './combat/presentation.js';
 import {
   applyDiceCardToState,
   canOfferDiceCards,
@@ -34,6 +37,7 @@ import {
   normalizePlayerName,
   normalizeTypeId,
   parseJoinRequest,
+  parseReverseSwap,
   parseTurnSync,
   rulesMatch,
   type MatchSetupPayload,
@@ -58,6 +62,7 @@ interface Session {
   clientAddress: string;
   name: string;
   loadout: LoadoutEntry[];
+  trophies: number;
   rules: MatchRules | null;
   lobbyCode: string | null;
   matchId: string | null;
@@ -69,6 +74,7 @@ interface MatchPlayer {
   actorId: string;
   name: string;
   loadout: LoadoutEntry[];
+  trophies: number;
   rules: MatchRules;
 }
 
@@ -91,13 +97,19 @@ interface Match {
   setup: CombatSetup;
   seed: string;
   events: CombatEvent[];
+  presentationStartState?: CombatSetup['state'];
+  presentationTurn?: number;
   record: string[];
   diceCards: Record<OwnerId, DiceCard[]>;
   diceCardPicksUsed: number;
   diceCardOffer: Record<OwnerId, DiceCard[]> | null;
   diceCardPicks: Partial<Record<OwnerId, string>>;
+  reverseUses: Map<string, number>;
+  reverseLastTurn: Map<string, number>;
+  reverseCooldownUntil: Map<string, number>;
   result?: 'victory' | 'defeat' | 'draw';
   resultDelivered: Set<string>;
+  resultReplayUntil?: number;
   winnerPlayerId?: string;
   createdAt: number;
   updatedAt: number;
@@ -125,6 +137,36 @@ export interface ArenaRoomOptions {
 }
 
 const MAX_MATCH_RECORD_LINES = 200;
+const RESULT_REPLAY_MS = 10_000;
+
+const LOCAL_OPPONENT_ID = 'local-opponent';
+const LOCAL_OPPONENT_ACTOR_ID = 'local-opponent-actor';
+const LOCAL_OPPONENT_DEFAULT_NAME = 'Local Sparring Partner';
+const LOCAL_OPPONENT_DEFAULT_DELAY_MS = 700;
+const LOCAL_OPPONENT_LOADOUT: LoadoutEntry[] = ['Fire', 'Ice', 'Poison', 'Electric', 'Wind'].map((typeId) => ({
+  typeId,
+  classLevel: 1,
+  talentIndex: null
+}));
+const LOCAL_OPPONENT_RULES: MatchRules = {
+  useLevelling: false,
+  turnLimit: 10,
+  randomMode: false,
+  randomizeLoadout: false
+};
+
+export interface LocalOpponentOptions {
+  name?: string;
+  delayMs?: number;
+  loadout?: LoadoutEntry[];
+}
+
+interface LocalOpponentState {
+  playerId: string;
+  actorId: string;
+  delayMs: number;
+  timer: NodeJS.Timeout | null;
+}
 
 const DEFAULT_OPTIONS: ArenaRoomOptions = {
   maxActors: 512,
@@ -160,6 +202,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
   private readonly queue: QueueEntry[] = [];
   private readonly lobbies = new Map<string, Lobby>();
   private readonly matches = new Map<string, Match>();
+  private readonly localOpponents = new Map<string, LocalOpponentState>();
 
   configure(options: ArenaRoomOptions): void {
     this.options = options;
@@ -169,6 +212,123 @@ export class ArenaRoom extends Room<ArenaActorData> {
     this.lobbyJoinLimiter = new FixedWindowLimiter(options.lobbyJoinLimit, options.lobbyJoinWindowMs);
   }
 
+  /**
+   * Adds a server-controlled sparring opponent to matchmaking. It joins through
+   * the same room handlers as a client, so every move is still validated and
+   * resolved by the authoritative server.
+   */
+  addLocalOpponent(options: LocalOpponentOptions = {}): string | null {
+    if (this.localOpponents.size > 0) return [...this.localOpponents.keys()][0] ?? null;
+    const name = normalizePlayerName(options.name ?? LOCAL_OPPONENT_DEFAULT_NAME) ?? LOCAL_OPPONENT_DEFAULT_NAME;
+    const loadout = options.loadout && this.loadoutIsValid(options.loadout)
+      ? options.loadout
+      : LOCAL_OPPONENT_LOADOUT;
+    const delayMs = Math.max(0, Math.min(30_000, Math.floor(options.delayMs ?? LOCAL_OPPONENT_DEFAULT_DELAY_MS)));
+    try {
+      this.handleJoin(LOCAL_OPPONENT_ACTOR_ID, {
+        playerId: LOCAL_OPPONENT_ID,
+        playerName: name,
+        ticketId: `local:${LOCAL_OPPONENT_ID}`,
+        clientAddress: 'local-opponent'
+      });
+    } catch {
+      return null;
+    }
+    const session = this.sessions.get(LOCAL_OPPONENT_ID);
+    if (!session) return null;
+    this.localOpponents.set(LOCAL_OPPONENT_ID, {
+      playerId: LOCAL_OPPONENT_ID,
+      actorId: LOCAL_OPPONENT_ACTOR_ID,
+      delayMs,
+      timer: null
+    });
+    this.applyJoin(session, { loadout, trophies: 0, rules: LOCAL_OPPONENT_RULES });
+    this.enqueueLocalOpponent(session);
+    return LOCAL_OPPONENT_ID;
+  }
+
+  private enqueueLocalOpponent(session: Session): void {
+    if (session.matchId || session.lobbyCode) return;
+    if (this.queue.some((entry) => entry.profile.playerId === session.playerId)) return;
+    const profile = this.profileFor(session);
+    if (!profile) return;
+    if (this.tryMatchProfile(profile)) return;
+    this.queue.push({ profile, queuedAt: Date.now() });
+  }
+
+  private tryMatchProfile(profile: MatchPlayer): boolean {
+    const opponentIndex = this.queue.findIndex((entry) => (
+      entry.profile.playerId !== profile.playerId
+      && rulesMatch(entry.profile.rules, profile.rules)
+    ));
+    if (opponentIndex === -1) return false;
+    const opponent = this.queue.splice(opponentIndex, 1)[0];
+    if (opponent && this.startMatch(opponent.profile, profile, null, profile.rules)) return true;
+    if (opponent) this.queue.unshift(opponent);
+    return false;
+  }
+
+  private ensureLocalOpponentsQueued(): void {
+    for (const local of this.localOpponents.values()) {
+      const session = this.sessions.get(local.playerId);
+      if (!session) continue;
+      // The local sparring partner has no reconnect UI, so release its
+      // completed-match link and put it straight back in the queue.
+      this.clearCompletedMatchLink(session);
+      this.enqueueLocalOpponent(session);
+    }
+  }
+
+  private scheduleLocalOpponentTurn(match: Match): void {
+    if (match.phase !== 'placement') return;
+    for (const local of this.localOpponents.values()) {
+      if (!match.players.some((player) => player.playerId === local.playerId)) continue;
+      if (local.timer) clearTimeout(local.timer);
+      const matchId = match.id;
+      const turn = match.setup.state.turn;
+      const timer = setTimeout(() => {
+        local.timer = null;
+        const live = this.matches.get(matchId);
+        if (!live || live.phase !== 'placement' || live.setup.state.turn !== turn) return;
+        if (live.ready.has(local.playerId)) return;
+        const session = this.sessions.get(local.playerId);
+        if (!session || session.matchId !== matchId) return;
+        const actor = this.connectedActors.get(local.actorId);
+        if (!actor) return;
+        const payload = this.buildLocalOpponentPayload(live, local);
+        if (payload) this.onTurnSync(actor, payload);
+      }, local.delayMs);
+      timer.unref();
+      local.timer = timer;
+    }
+  }
+
+  private buildLocalOpponentPayload(match: Match, local: LocalOpponentState): Uint8Array | null {
+    const playerIndex = match.players.findIndex((player) => player.playerId === local.playerId);
+    if (playerIndex === -1) return null;
+    const owner: OwnerId = playerIndex === 0 ? 'player' : 'enemy';
+    const dice = buildBoardSubmission(
+      match.setup.state,
+      match.setup.definitions,
+      owner,
+      match.seed,
+      match.setup.state.turn
+    );
+    if (!dice) return null;
+    const diceCardKey = match.diceCardOffer?.[owner]?.[0]?.key;
+    return encodeJson({
+      turn: match.setup.state.turn,
+      requestId: `local-${match.id.slice(2, 14)}-${match.setup.state.turn}-${owner}`,
+      ...(diceCardKey ? { diceCardKey } : {}),
+      dice
+    });
+  }
+
+  private isLocalOpponentActor(actor: ArenaActor): boolean {
+    const playerId = this.actorPlayers.get(actor.id);
+    return playerId ? this.localOpponents.has(playerId) : false;
+  }
+
   protected override onCreate(): void {
     this.bind(TOPICS.matchmakingJoin, this.onMatchmakingJoin, this);
     this.bind(TOPICS.matchmakingCancel, this.onMatchmakingCancel, this);
@@ -176,7 +336,16 @@ export class ArenaRoom extends Room<ArenaActorData> {
     this.bind(TOPICS.multiplayerJoin, this.onJoinLobby, this);
     this.bind(TOPICS.multiplayerLeave, this.onMultiplayerLeave, this);
     this.bind(TOPICS.turnSync, this.onTurnSync, this);
-    this.cleanupTimer = setInterval(() => this.cleanup(), 1_000);
+    this.bind(TOPICS.turnReverse, this.onReverseSwap, this);
+    this.cleanupTimer = setInterval(() => {
+      try {
+        this.cleanup();
+      } catch (error) {
+        // A background timer exception would otherwise take down every live
+        // match. Keep the process serving and retry on the next tick.
+        console.error('[server] arena cleanup failed.', error);
+      }
+    }, 1_000);
     this.cleanupTimer.unref();
   }
 
@@ -189,12 +358,20 @@ export class ArenaRoom extends Room<ArenaActorData> {
 
     const existing = this.sessions.get(playerId);
     const address = actor.data?.clientAddress ?? 'unknown';
-    const liveActor = existing && existing.actorId !== actor.id && this.connectedActors.has(existing.actorId);
-    if (liveActor && (existing.clientAddress ?? 'unknown') !== address) {
+    const existingAddress = existing?.clientAddress ?? 'unknown';
+    const liveActor = Boolean(
+      existing && existing.actorId !== actor.id && this.connectedActors.has(existing.actorId)
+    );
+    if (liveActor && existingAddress !== address) {
       this.kick(actor, 'session_address_mismatch');
       return;
     }
-    if (!existing && (this.actorsByAddress.get(address) ?? 0) >= this.options.maxActorsPerAddress) {
+    // A live actor already owns its address slot, so replacing it in place is
+    // allowed. A disconnected session has released its slot and must pass the
+    // cap again, otherwise a client could reconnect many old sessions from one
+    // address and bypass the per-address actor limit.
+    const replacesLiveActor = liveActor && existingAddress === address;
+    if (!replacesLiveActor && (this.actorsByAddress.get(address) ?? 0) >= this.options.maxActorsPerAddress) {
       this.kick(actor, 'address_limit');
       return;
     }
@@ -237,6 +414,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
       clientAddress: actor.data?.clientAddress ?? 'unknown',
       name: actor.data?.playerName ?? '',
       loadout: [],
+      trophies: 0,
       rules: null,
       lobbyCode: null,
       matchId: null,
@@ -245,13 +423,18 @@ export class ArenaRoom extends Room<ArenaActorData> {
   }
 
   protected override onLeave(actor: ArenaActor): void {
-    this.connectedActors.delete(actor.id);
+    // Only actors admitted by onJoin consumed an address slot. Rivalis closes
+    // actors that onJoin kicks before they are admitted, and those leaves must
+    // not decrement another actor's slot.
+    const wasConnected = this.connectedActors.delete(actor.id);
     const playerId = this.actorPlayers.get(actor.id);
     this.actorPlayers.delete(actor.id);
-    const address = actor.data?.clientAddress ?? 'unknown';
-    const addressCount = this.actorsByAddress.get(address) ?? 0;
-    if (addressCount <= 1) this.actorsByAddress.delete(address);
-    else this.actorsByAddress.set(address, addressCount - 1);
+    if (wasConnected) {
+      const address = actor.data?.clientAddress ?? 'unknown';
+      const addressCount = this.actorsByAddress.get(address) ?? 0;
+      if (addressCount <= 1) this.actorsByAddress.delete(address);
+      else this.actorsByAddress.set(address, addressCount - 1);
+    }
     if (!playerId) return;
 
     const session = this.sessions.get(playerId);
@@ -322,6 +505,10 @@ export class ArenaRoom extends Room<ArenaActorData> {
     for (const session of this.sessions.values()) {
       if (session.disconnectTimer) clearTimeout(session.disconnectTimer);
     }
+    for (const local of this.localOpponents.values()) {
+      if (local.timer) clearTimeout(local.timer);
+    }
+    this.localOpponents.clear();
     this.connectedActors.clear();
     this.actorPlayers.clear();
     this.actorsByAddress.clear();
@@ -339,7 +526,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
       this.sendFailure(actor, TOPICS.matchmakingState, parsed.error);
       return;
     }
-    if (session.lobbyCode !== null || session.matchId !== null) {
+    if (this.hasActiveSession(session)) {
       this.sendResume(actor, session);
       return;
     }
@@ -361,16 +548,9 @@ export class ArenaRoom extends Room<ArenaActorData> {
       return;
     }
 
-    const opponentIndex = this.queue.findIndex((entry) => (
-      entry.profile.playerId !== profile.playerId
-      && rulesMatch(entry.profile.rules, profile.rules)
-    ));
-    if (opponentIndex !== -1) {
-      const opponent = this.queue.splice(opponentIndex, 1)[0];
-      if (opponent && this.startMatch(opponent.profile, profile, null, profile.rules)) return;
-      if (opponent) this.queue.unshift(opponent);
-    }
+    if (this.tryMatchProfile(profile)) return;
 
+    this.clearCompletedMatchLink(session);
     this.queue.push({ profile, queuedAt: Date.now() });
     this.sendState(actor, TOPICS.matchmakingState, {
       status: 'queued',
@@ -386,7 +566,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
       this.sendFailure(actor, TOPICS.multiplayerState, parsed.error);
       return;
     }
-    if (session.lobbyCode !== null || session.matchId !== null) {
+    if (this.hasActiveSession(session)) {
       this.sendResume(actor, session);
       return;
     }
@@ -412,6 +592,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
       return;
     }
 
+    this.clearCompletedMatchLink(session);
     this.removeFromQueue(session.playerId);
     this.applyJoin(session, parsed.value);
     session.lobbyCode = code;
@@ -432,6 +613,15 @@ export class ArenaRoom extends Room<ArenaActorData> {
   private onMatchmakingCancel(actor: ArenaActor): void {
     const session = this.sessionFor(actor);
     if (!session) return;
+    if (session.matchId !== null || session.lobbyCode !== null) {
+      // Cancelling a live match/lobby only resumes it, but it still builds a
+      // full setup, so keep that path rate-limited.
+      if (!this.allowAction(session, TOPICS.matchmakingState)) return;
+      this.sendResume(actor, session);
+      return;
+    }
+    // Leaving a queue entry is cheap and must always succeed. If it were rate
+    // limited, the client could clear its pending join and still be matched.
     this.removeFromQueue(session.playerId);
     this.sendState(actor, TOPICS.matchmakingState, {
       status: 'idle',
@@ -446,10 +636,8 @@ export class ArenaRoom extends Room<ArenaActorData> {
     const match = session.matchId ? this.matches.get(session.matchId) : null;
     if (match && match.phase !== 'complete') {
       const remaining = match.players.find((player) => player.playerId !== session.playerId);
-      match.phase = 'complete';
-      match.events = [];
-      match.result = remaining && match.players[0]?.playerId !== session.playerId ? 'victory' : 'defeat';
-      match.winnerPlayerId = remaining?.playerId;
+      const result = remaining && match.players[0]?.playerId !== session.playerId ? 'victory' : 'defeat';
+      this.setCompletedMatchResult(match, result, remaining?.playerId);
       this.appendRecord(match, [`${session.name || 'Opponent'} forfeited.`]);
       match.resultDelivered.add(session.playerId);
       this.deliverMatchResult(match, 'Your opponent forfeited; the match has ended.', {
@@ -474,12 +662,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
     }
 
     this.removeFromQueue(session.playerId);
-    session.lobbyCode = null;
-    session.matchId = null;
-    this.sendState(actor, TOPICS.multiplayerState, {
-      status: 'idle',
-      message: 'Left the multiplayer session.'
-    });
+    this.releaseSessionAfterMatch(session.playerId, 'Left the multiplayer session.', true, 'idle');
   }
 
   private onJoinLobby(actor: ArenaActor, payload: Uint8Array): void {
@@ -494,7 +677,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
       this.sendFailure(actor, TOPICS.multiplayerState, parsed.ok ? 'Invalid lobby.' : parsed.error);
       return;
     }
-    if (session.lobbyCode !== null || session.matchId !== null) {
+    if (this.hasActiveSession(session)) {
       this.sendResume(actor, session);
       return;
     }
@@ -509,7 +692,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
       this.sendFailure(actor, TOPICS.multiplayerState, 'Lobby is unavailable.');
       return;
     }
-    if (this.matches.size >= this.options.maxMatches) {
+    if (this.activeMatchCount() >= this.options.maxMatches) {
       this.sendFailure(actor, TOPICS.multiplayerState, 'Match capacity is currently full.');
       return;
     }
@@ -531,6 +714,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
 
     lobby.guestId = session.playerId;
     if (!this.startMatch(hostProfile, guest, lobby.code, hostProfile.rules)) {
+      // Keep any completed-result link if the join itself fails.
       lobby.guestId = null;
     }
   }
@@ -538,7 +722,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
   private onTurnSync(actor: ArenaActor, payload: Uint8Array): void {
     const session = this.sessionFor(actor);
     if (!session) return;
-    if (!this.actionLimiter.take(`${session.playerId}:turn`)) {
+    if (!this.localOpponents.has(session.playerId) && !this.actionLimiter.take(`${session.playerId}:turn`)) {
       this.sendTurn(actor, {
         accepted: false,
         status: 'rejected',
@@ -633,8 +817,12 @@ export class ArenaRoom extends Room<ArenaActorData> {
     }
     const submissions = parsed.value.dice.map((die) => {
       const canonicalDie = match.setup.state.dice.find((candidate) => candidate.instanceId === die.instanceId);
-      const canonicalCol = owner === 'enemy' && canonicalDie
-        ? 5 - getCombatFootprint(match.setup.state, match.setup.definitions, canonicalDie) - die.gridPosition.col
+      const canonicalCol = canonicalDie
+        ? mirrorBoardColumn(
+          owner,
+          getCombatFootprint(match.setup.state, match.setup.definitions, canonicalDie),
+          die.gridPosition.col
+        )
         : die.gridPosition.col;
       return {
         instanceId: die.instanceId,
@@ -653,7 +841,6 @@ export class ArenaRoom extends Room<ArenaActorData> {
       });
       return;
     }
-
     if (diceCardKey !== undefined) match.diceCardPicks[owner] = diceCardKey;
     else if (match.diceCardOffer) delete match.diceCardPicks[owner];
     match.ready.add(session.playerId);
@@ -681,6 +868,126 @@ export class ArenaRoom extends Room<ArenaActorData> {
     }
   }
 
+  private onReverseSwap(actor: ArenaActor, payload: Uint8Array): void {
+    const session = this.sessionFor(actor);
+    if (!session) return;
+    if (!this.actionLimiter.take(`${session.playerId}:reverse`)) {
+      this.sendTurn(actor, {
+        accepted: false,
+        status: 'rejected',
+        message: 'Too many pip swap requests.'
+      });
+      return;
+    }
+    const match = session.matchId ? this.matches.get(session.matchId) : null;
+    if (!match) {
+      this.sendTurn(actor, {
+        accepted: false,
+        status: 'rejected',
+        message: 'No active match.'
+      });
+      return;
+    }
+    const parsed = parseReverseSwap(payload);
+    if (!parsed.ok) {
+      this.sendTurn(actor, {
+        accepted: false,
+        status: 'rejected',
+        message: parsed.error
+      });
+      return;
+    }
+    const requestId = parsed.value.requestId;
+    const reject = (message: string) => this.sendTurn(actor, {
+      accepted: false,
+      status: 'rejected',
+      requestId,
+      turn: match.setup.state.turn,
+      message
+    });
+
+    if (match.phase !== 'placement') return reject('The match is not accepting placements.');
+    if (Date.now() >= match.deadlineAt) {
+      this.resolveMatch(match, true, requestId ? { [session.playerId]: requestId } : {});
+      return;
+    }
+    if (match.ready.has(session.playerId)) return reject('Your board is locked.');
+    if (parsed.value.turn !== match.setup.state.turn) return reject('Turn is out of sequence.');
+    const playerIndex = match.players.findIndex((candidate) => candidate.playerId === session.playerId);
+    if (playerIndex === -1) return reject('Player is not part of this match.');
+    const owner: OwnerId = playerIndex === 0 ? 'player' : 'enemy';
+    const dice = match.setup.state.dice;
+    const source = dice.find((die) => (
+      die.instanceId === parsed.value.instanceId
+      && die.ownerId === owner
+      && !die.isDestroyed
+      && (die.zone === 'hand' || die.zone === 'board')
+    ));
+    const target = dice.find((die) => (
+      die.instanceId === parsed.value.targetInstanceId
+      && die.ownerId === owner
+      && !die.isDestroyed
+      && (die.zone === 'hand' || die.zone === 'board')
+    ));
+    if (!source || !target) return reject('Pip swap dice are not on your side.');
+    const meta = getReversePipMeta(match.setup.state, match.setup.definitions, source);
+    if (!meta.canReversePips) return reject('That die cannot reverse pips.');
+
+    const currentTurn = match.setup.state.turn;
+    const unlimited = meta.reverseLimit === -1;
+    let uses = match.reverseUses.get(source.instanceId) ?? 0;
+    if (!unlimited) {
+      const cooldownUntil = match.reverseCooldownUntil.get(source.instanceId);
+      if (cooldownUntil !== undefined && currentTurn < cooldownUntil) {
+        return reject('That die is recovering and cannot reverse pips this turn.');
+      }
+      if (cooldownUntil !== undefined) {
+        match.reverseCooldownUntil.delete(source.instanceId);
+        match.reverseUses.delete(source.instanceId);
+        uses = 0;
+      }
+      if (match.reverseLastTurn.get(source.instanceId) === currentTurn) {
+        return reject('That die can only reverse pips once per turn.');
+      }
+      if (meta.reverseLimit !== undefined && uses >= meta.reverseLimit) {
+        return reject('That die has exhausted its reverse exchanges.');
+      }
+    }
+    if (source.pips === target.pips) return reject('Both dice already have the same pip count.');
+
+    const sourcePips = source.pips;
+    const targetPips = target.pips;
+    source.pips = targetPips;
+    target.pips = sourcePips;
+    if (!unlimited) {
+      match.reverseLastTurn.set(source.instanceId, currentTurn);
+      const nextUses = uses + 1;
+      if (meta.reverseLimit !== undefined) {
+        match.reverseUses.set(source.instanceId, nextUses);
+        if (nextUses >= meta.reverseLimit) {
+          const cooldownTurns = Math.max(0, Math.floor(meta.reverseCooldown ?? 1));
+          if (cooldownTurns > 0) {
+            match.reverseCooldownUntil.set(source.instanceId, currentTurn + cooldownTurns);
+          } else {
+            match.reverseCooldownUntil.delete(source.instanceId);
+            match.reverseUses.delete(source.instanceId);
+          }
+        }
+      }
+    }
+
+    match.updatedAt = Date.now();
+    // The shared match record is restored on reconnect, so it must not reveal
+    // the swapped die types or pip values during a hidden placement phase.
+    this.appendRecord(match, [`↔️ ${session.name || 'A player'} performed a pip swap.`]);
+    this.sendTurn(actor, this.buildTurnEvent(match, session.playerId, {
+      accepted: true,
+      status: 'accepted',
+      requestId,
+      message: 'Pips reversed.'
+    }));
+  }
+
   private startMatch(
     first: MatchPlayer,
     second: MatchPlayer,
@@ -694,7 +1001,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
       || !secondSession
       || firstSession.actorId !== first.actorId
       || secondSession.actorId !== second.actorId
-      || this.matches.size >= this.options.maxMatches
+      || this.activeMatchCount() >= this.options.maxMatches
     ) {
       const message = 'Unable to start the match.';
       const topic = lobbyCode ? TOPICS.multiplayerState : TOPICS.matchmakingState;
@@ -747,6 +1054,9 @@ export class ArenaRoom extends Room<ArenaActorData> {
       diceCardPicksUsed: 0,
       diceCardOffer: null,
       diceCardPicks: {},
+      reverseUses: new Map(),
+      reverseLastTurn: new Map(),
+      reverseCooldownUntil: new Map(),
       resultDelivered: new Set(),
       createdAt: now,
       updatedAt: now
@@ -759,6 +1069,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
 
     this.sendMatched(match, firstMatchPlayer, secondMatchPlayer);
     this.sendMatched(match, secondMatchPlayer, firstMatchPlayer);
+    this.scheduleLocalOpponentTurn(match);
     return true;
   }
 
@@ -811,6 +1122,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
       matchId: match.id,
       selfOwner,
       opponentName: opponent?.name ?? 'Opponent',
+      opponentTrophies: opponent?.trophies ?? 0,
       playerName: player?.name ?? 'Player',
       rules: match.rules,
       phase: match.phase,
@@ -857,7 +1169,19 @@ export class ArenaRoom extends Room<ArenaActorData> {
       pips: getPipMap(match.setup.state, selfOwner, revealOpponent),
       ...(classMaps ?? {}),
       ...(base.status === 'resolved' && match.events.length > 0
-        ? { events: match.events.map((event) => event.text) }
+        ? {
+            events: match.events.map((event) => event.text),
+            presentation: buildCombatPresentation(
+              match.id,
+              match.presentationTurn ?? match.setup.state.turn,
+              selfOwner,
+              match.events,
+              match.presentationStartState ?? match.setup.state,
+              match.setup.state,
+              match.setup.definitions,
+              diceCatalog
+            )
+          }
         : {}),
       ...(result ? { result } : {}),
       ...this.buildDiceCardPayload(match, selfOwner)
@@ -902,13 +1226,38 @@ export class ArenaRoom extends Room<ArenaActorData> {
   }
 
   private resolveMatch(match: Match, autoPlaced: boolean, requestIds: Record<string, string> = {}): void {
+    try {
+      this.resolveMatchInternal(match, autoPlaced, requestIds);
+    } catch (error) {
+      console.error('[server] match resolution failed.', error);
+      this.failMatch(match, 'Match resolution failed; the match ended in a draw.');
+    }
+  }
+
+  private failMatch(match: Match, message: string): void {
+    if (!this.matches.has(match.id)) return;
+    this.setCompletedMatchResult(match, 'draw', undefined);
+    this.appendRecord(match, [message]);
+    try {
+      this.deliverMatchResult(match, message);
+    } catch (error) {
+      console.error('[server] failed to deliver a failed match result.', error);
+      this.forgetMatch(match);
+      for (const player of match.players) {
+        this.releaseSessionAfterMatch(player.playerId, message, true);
+      }
+    }
+  }
+
+  private resolveMatchInternal(match: Match, autoPlaced: boolean, requestIds: Record<string, string> = {}): void {
     if (!this.matches.has(match.id)) return;
     match.updatedAt = Date.now();
     if (match.phase !== 'placement') return;
     if (autoPlaced) {
-      for (const player of match.players) {
-        const owner: OwnerId = player.playerId === match.players[0].playerId ? 'player' : 'enemy';
-        autoPlaceBoard(match.setup.state, match.setup.definitions, owner, match.seed, match.setup.state.turn);
+      const handCount = match.setup.state.dice.filter((die) => !die.isDestroyed && die.zone === 'hand').length;
+      const placed = autoPlaceBothBoards(match.setup.state, match.setup.definitions, match.seed, match.setup.state.turn);
+      if (placed.player + placed.enemy < handCount) {
+        this.appendRecord(match, ['Some dice could not be auto-placed and remain in hand.']);
       }
     } else {
       for (const [index, player] of match.players.entries()) {
@@ -924,6 +1273,8 @@ export class ArenaRoom extends Room<ArenaActorData> {
 
     this.applyDiceCardPicks(match);
     const resolvedTurn = match.setup.state.turn;
+    match.presentationStartState = JSON.parse(JSON.stringify(match.setup.state)) as CombatSetup['state'];
+    match.presentationTurn = resolvedTurn;
     match.phase = 'combat';
     const resolution = resolveCombat(
       match.setup.state,
@@ -942,18 +1293,15 @@ export class ArenaRoom extends Room<ArenaActorData> {
     const finished = Boolean(resolution.result) || limitReached || winner !== undefined;
 
     if (finished) {
-      const finalWinner = winner ?? resolution.winnerId ?? (limitReached ? healthWinner(match.setup.state) : undefined);
+      const finalWinner = winner ?? resolution.winnerId ?? (limitReached ? currentWinner(match.setup.state) : undefined);
       const resolvedResult = finalWinner === 'draw' || finalWinner === undefined
         ? 'draw'
         : finalWinner === 'player'
         ? 'victory'
         : 'defeat';
-      match.phase = 'complete';
-      match.result = resolvedResult;
-      if (finalWinner && finalWinner !== 'draw') {
-        const winnerIndex = finalWinner === 'player' ? 0 : 1;
-        match.winnerPlayerId = match.players[winnerIndex]?.playerId;
-      }
+      const winnerIndex = finalWinner === 'player' ? 0 : finalWinner === 'enemy' ? 1 : undefined;
+      const winnerPlayerId = winnerIndex === undefined ? undefined : match.players[winnerIndex]?.playerId;
+      this.setCompletedMatchResult(match, resolvedResult, winnerPlayerId, { clearPresentation: false });
       this.appendRecord(match, [match.result === 'draw'
         ? 'Result: draw.'
         : `Result: Player ${finalWinner === 'player' ? 'one' : 'two'} wins.`]);
@@ -976,6 +1324,27 @@ export class ArenaRoom extends Room<ArenaActorData> {
         autoPlaced
       }));
     }
+    this.scheduleLocalOpponentTurn(match);
+  }
+
+  private setCompletedMatchResult(
+    match: Match,
+    result: NonNullable<Match['result']>,
+    winnerPlayerId: string | undefined,
+    options: { clearPresentation?: boolean } = {}
+  ): void {
+    match.phase = 'complete';
+    match.result = result;
+    match.winnerPlayerId = winnerPlayerId;
+    match.updatedAt = Date.now();
+    if (options.clearPresentation === false) return;
+    match.events = [];
+    match.presentationStartState = undefined;
+    match.presentationTurn = undefined;
+  }
+
+  private extendResultReplayLease(match: Match): void {
+    match.resultReplayUntil = Date.now() + RESULT_REPLAY_MS;
   }
 
   private endMatch(
@@ -984,15 +1353,16 @@ export class ArenaRoom extends Room<ArenaActorData> {
     disconnectedPlayerId?: string,
     remainingResult?: 'draw'
   ): void {
-    if (!this.matches.delete(match.id)) return;
+    const retainResult = Boolean(disconnectedPlayerId || remainingResult);
+    if (!this.matches.has(match.id)) return;
+    if (!retainResult) this.forgetMatch(match);
     if (disconnectedPlayerId) {
       const remaining = match.players.find((player) => player.playerId !== disconnectedPlayerId);
       if (remaining) {
-        match.phase = 'complete';
-        match.result = match.players[0]?.playerId === disconnectedPlayerId ? 'defeat' : 'victory';
-        match.winnerPlayerId = remaining.playerId;
+        this.setCompletedMatchResult(match, match.players[0]?.playerId === disconnectedPlayerId ? 'defeat' : 'victory', remaining.playerId);
+        match.resultDelivered.add(remaining.playerId);
+        this.extendResultReplayLease(match);
         this.appendRecord(match, [`${match.players.find((player) => player.playerId === disconnectedPlayerId)?.name ?? 'Opponent'} disconnected.`]);
-        match.events = [];
         this.sendTurnToPlayer(remaining.playerId, this.buildTurnEvent(match, remaining.playerId, {
           accepted: true,
           status: 'resolved',
@@ -1000,9 +1370,10 @@ export class ArenaRoom extends Room<ArenaActorData> {
         }));
       }
     } else if (remainingResult) {
-      match.phase = 'complete';
-      match.result = remainingResult;
+      this.setCompletedMatchResult(match, remainingResult, undefined);
+      this.extendResultReplayLease(match);
       for (const player of match.players) {
+        match.resultDelivered.add(player.playerId);
         this.sendTurnToPlayer(player.playerId, this.buildTurnEvent(match, player.playerId, {
           accepted: true,
           status: 'resolved',
@@ -1011,14 +1382,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
       }
     }
     for (const player of match.players) {
-      const session = this.sessions.get(player.playerId);
-      if (!session) continue;
-      session.matchId = null;
-      session.lobbyCode = null;
-      this.sendStateToPlayer(player.playerId, TOPICS.multiplayerState, {
-        status: 'disconnected',
-        message
-      });
+      this.releaseSessionAfterMatch(player.playerId, message, !retainResult);
     }
   }
 
@@ -1047,12 +1411,14 @@ export class ArenaRoom extends Room<ArenaActorData> {
       }));
       match.resultDelivered.add(player.playerId);
       if (session) {
-        session.matchId = null;
-        session.lobbyCode = null;
         this.sendState(actor, TOPICS.multiplayerState, { status: 'disconnected', message });
       }
     }
-    if (!undelivered) this.matches.delete(match.id);
+    if (!undelivered) {
+      // Keep the completed match briefly so a result frame lost to a socket
+      // drop can be replayed on reconnect instead of turning into idle.
+      this.extendResultReplayLease(match);
+    }
   }
 
   private resumeCompletedMatch(actor: ArenaActor, session: Session, match: Match): void {
@@ -1061,13 +1427,15 @@ export class ArenaRoom extends Room<ArenaActorData> {
     if (!player || !opponent) return;
     this.sendMatched(match, player, opponent, 'Match result restored.');
     match.resultDelivered.add(player.playerId);
-    session.matchId = null;
-    session.lobbyCode = null;
+    if (match.players.every((candidate) => match.resultDelivered.has(candidate.playerId))) {
+      this.extendResultReplayLease(match);
+    }
+    // Keep the session linked until an explicit new match/lobby action or the
+    // replay window closes, so another reconnect can replay the result.
     this.sendState(actor, TOPICS.multiplayerState, {
       status: 'disconnected',
       message: 'The match is complete.'
     });
-    if (match.resultDelivered.size >= match.players.length) this.matches.delete(match.id);
   }
 
   private buildClassMaps(
@@ -1097,9 +1465,58 @@ export class ArenaRoom extends Room<ArenaActorData> {
 
   private appendRecord(match: Match, lines: string[]): void {
     match.record.push(...lines);
-    if (match.record.length > MAX_MATCH_RECORD_LINES) {
-      match.record.splice(0, match.record.length - MAX_MATCH_RECORD_LINES);
+    if (match.record.length <= MAX_MATCH_RECORD_LINES) return;
+    const dropped = match.record.splice(0, match.record.length - MAX_MATCH_RECORD_LINES);
+    const turnLine = dropped.find((line) => /^Turn \d+/.test(line));
+    if (turnLine) {
+      match.record.unshift(turnLine);
+      match.record.splice(1, 1);
     }
+  }
+
+  private forgetMatch(match: Match): void {
+    this.matches.delete(match.id);
+    for (const player of match.players) {
+      const session = this.sessions.get(player.playerId);
+      if (session?.matchId === match.id) session.matchId = null;
+    }
+  }
+
+  private releaseSessionAfterMatch(
+    playerId: string,
+    message: string,
+    clearMatch: boolean,
+    status: 'idle' | 'disconnected' = 'disconnected'
+  ): void {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    if (clearMatch) session.matchId = null;
+    session.lobbyCode = null;
+    this.sendStateToPlayer(playerId, TOPICS.multiplayerState, { status, message });
+  }
+
+  private hasActiveSession(session: Session): boolean {
+    if (session.lobbyCode !== null && this.lobbies.has(session.lobbyCode)) return true;
+    if (session.matchId === null) return false;
+    const match = this.matches.get(session.matchId);
+    return Boolean(match && match.phase !== 'complete');
+  }
+
+  private activeMatchCount(): number {
+    let count = 0;
+    for (const match of this.matches.values()) {
+      if (match.phase !== 'complete') count += 1;
+    }
+    return count;
+  }
+
+  private clearCompletedMatchLink(session: Session): void {
+    if (session.lobbyCode !== null && !this.lobbies.has(session.lobbyCode)) session.lobbyCode = null;
+    if (!session.matchId) return;
+    const match = this.matches.get(session.matchId);
+    if (match && match.phase !== 'complete') return;
+    session.matchId = null;
+    session.lobbyCode = null;
   }
 
   private sendResume(actor: ArenaActor, session: Session): void {
@@ -1160,9 +1577,11 @@ export class ArenaRoom extends Room<ArenaActorData> {
 
   private applyJoin(session: Session, request: {
     loadout: LoadoutEntry[];
+    trophies: number;
     rules: MatchRules;
   }): void {
     session.loadout = normalizePvpLoadout(request.loadout);
+    session.trophies = Math.max(0, Math.min(1_000_000, Math.floor(request.trophies)));
     session.rules = normalizePvpRules(request.rules);
   }
 
@@ -1173,6 +1592,7 @@ export class ArenaRoom extends Room<ArenaActorData> {
       actorId: session.actorId,
       name: session.name,
       loadout: session.loadout.map((entry) => ({ ...entry })),
+      trophies: session.trophies,
       rules: { ...session.rules }
     };
   }
@@ -1198,6 +1618,10 @@ export class ArenaRoom extends Room<ArenaActorData> {
         this.resolveMatch(match, true);
         continue;
       }
+      if (match.resultReplayUntil !== undefined && now >= match.resultReplayUntil) {
+        this.forgetMatch(match);
+        continue;
+      }
       if (now - match.updatedAt > this.options.matchTtlMs) {
         this.endMatch(match, 'Match expired.', undefined, match.phase === 'complete' ? undefined : 'draw');
       }
@@ -1205,7 +1629,8 @@ export class ArenaRoom extends Room<ArenaActorData> {
 
     for (let index = this.queue.length - 1; index >= 0; index -= 1) {
       const entry = this.queue[index];
-      if (!entry || now - entry.queuedAt <= this.options.queueTtlMs) continue;
+      if (!entry || this.localOpponents.has(entry.profile.playerId)) continue;
+      if (now - entry.queuedAt <= this.options.queueTtlMs) continue;
       this.queue.splice(index, 1);
       this.sendStateToPlayer(entry.profile.playerId, TOPICS.matchmakingState, {
         status: 'disconnected',
@@ -1223,9 +1648,23 @@ export class ArenaRoom extends Room<ArenaActorData> {
         message: 'Lobby expired.'
       });
     }
+
+    this.ensureLocalOpponentsQueued();
+    this.pruneDetachedSessions();
+  }
+
+  private pruneDetachedSessions(): void {
+    for (const [playerId, session] of this.sessions) {
+      if (this.connectedActors.has(session.actorId)) continue;
+      if (session.disconnectTimer) continue;
+      if (session.matchId !== null || session.lobbyCode !== null) continue;
+      if (this.queue.some((entry) => entry.profile.playerId === playerId)) continue;
+      this.sessions.delete(playerId);
+    }
   }
 
   private sendState(actor: ArenaActor, topic: ServerTopic, event: ServerEvent): void {
+    if (this.isLocalOpponentActor(actor)) return;
     actor.send(topic, encodeJson(event));
   }
 
@@ -1237,10 +1676,12 @@ export class ArenaRoom extends Room<ArenaActorData> {
   }
 
   private sendFailure(actor: ArenaActor, topic: ServerTopic, message: string): void {
+    if (this.isLocalOpponentActor(actor)) return;
     actor.send(topic, encodeJson({ status: 'failed', message }));
   }
 
   private sendTurn(actor: ArenaActor, event: TurnEvent): void {
+    if (this.isLocalOpponentActor(actor)) return;
     actor.send(TOPICS.turnState, encodeJson(event));
   }
 

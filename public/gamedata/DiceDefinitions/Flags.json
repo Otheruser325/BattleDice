@@ -37,7 +37,9 @@
     "Discharge",
     "Reverse",
     "Zombie",
-    "Nuclear"
+    "Nuclear",
+	"Bubble",
+	"Gift"
   ],
   "exclusiveTypeIds": [
     {

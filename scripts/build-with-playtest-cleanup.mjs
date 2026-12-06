@@ -1,7 +1,14 @@
 import { spawnSync } from 'node:child_process';
+import path from 'node:path';
 
 const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+const npmCli = process.env.npm_execpath;
 let buildFailed = false;
+
+function runNpm(args) {
+  if (npmCli) run(process.execPath, [npmCli, ...args]);
+  else run(npmCommand, args);
+}
 
 function run(command, args) {
   if (buildFailed) {
@@ -28,9 +35,9 @@ function run(command, args) {
 }
 
 try {
-  run('tsc', ['--noEmit']);
-  run(npmCommand, ['run', 'launcher:prepare']);
-  run('vite', ['build']);
+  run(process.execPath, [path.join('node_modules', 'typescript', 'bin', 'tsc'), '--noEmit']);
+  runNpm(['run', 'launcher:prepare']);
+  run(process.execPath, [path.join('node_modules', 'vite', 'bin', 'vite.js'), 'build']);
 } catch (error) {
   buildFailed = true;
   console.error(error.message);
@@ -38,7 +45,7 @@ try {
 } finally {
   if (!buildFailed) {
     try {
-      run(npmCommand, ['run', 'launcher:clean']);
+      runNpm(['run', 'launcher:clean']);
     } catch (cleanupError) {
       // Cleanup failure after successful build - log but don't fail the build
       console.error(cleanupError.message);
@@ -46,7 +53,7 @@ try {
   } else {
     // Build failed - still attempt cleanup but don't fail on cleanup errors
     try {
-      run(npmCommand, ['run', 'launcher:clean']);
+      runNpm(['run', 'launcher:clean']);
     } catch {
       // Ignore cleanup errors on failed build
     }

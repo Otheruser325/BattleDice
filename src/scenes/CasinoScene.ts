@@ -1,7 +1,8 @@
 import Phaser from 'phaser';
 import { PALETTE, drawPanel } from '../ui/theme';
-import { CasinoProgressStore, type FivesHandState } from '../systems/CasinoProgressStore';
-import { evaluateFivesCombo, FIVES_REWARD_DESCRIPTIONS, type ChestType } from '../systems/CasinoComboTypes';
+import { CasinoProgressStore, type FivesHandState } from '../systems/casino/CasinoProgressStore';
+import { evaluateFivesCombo, FIVES_REWARD_DESCRIPTIONS, type ChestType } from '../systems/casino/CasinoComboTypes';
+import { CRAPS_MAX_POINT_ROLLS, CRAPS_STAKE, resolveCrapsComeOut, resolveCrapsPointRoll, type CrapsOutcome } from '../systems/casino/CasinoCraps';
 import { AlertManager } from '../utils/AlertManager';
 import { canReceiveUsefulCopies, getAllDiceDefinitions, getDiceProgress, getDiceTokens, getDiamonds, getRemainingUsefulCopies, grantDiceCopies, setDiceTokens, setDiamonds, DEFAULT_LOADOUT_IDS, getRangeLabel } from '../data/dice';
 import { formatSkillInfo, getDiceAlternateFormLabel, getDiceModalDisplayDefinition, getNextDiceFormIndex } from './DiceScene';
@@ -102,9 +103,15 @@ export class CasinoScene extends Phaser.Scene {
   private isRolling = false;
   private tableActive = false;
   private crapsTableActive = false;
+  private crapsPoint: number | null = null;
+  private crapsPointRolls = 0;
+  private crapsAwaitingRoll = false;
 
   private diceImages: Phaser.GameObjects.Image[] = [];
   public diceSprites: Phaser.GameObjects.Image[] = [];
+  private diceSlots: Phaser.GameObjects.Rectangle[] = [];
+  private diceRowCenterX = 640;
+  private diceRowY = 0;
   private lockTexts: Phaser.GameObjects.Text[] = [];
   private chestTexts = new Map<ChestType, Phaser.GameObjects.Text>();
   private chipText!: Phaser.GameObjects.Text;
@@ -113,12 +120,16 @@ export class CasinoScene extends Phaser.Scene {
   private fivesGaugeFill!: Phaser.GameObjects.Rectangle;
   private fivesGaugeText!: Phaser.GameObjects.Text;
   private rollButton!: Phaser.GameObjects.Text;
+  private cashOutButton!: Phaser.GameObjects.Text;
+  private fivesButton!: Phaser.GameObjects.Text;
+  private crapsButton!: Phaser.GameObjects.Text;
   private activeRewardDetailClose: (() => void) | null = null;
   private casinoGrantChipsHandler: (() => void) | null = null;
   private modalOpen = false;
 
   create() {
     this.modalOpen = false;
+    this.activeRewardDetailClose = null;
     if (this.casinoGrantChipsHandler) this.registry.events.off('casino:grantChips', this.casinoGrantChipsHandler);
     this.casinoGrantChipsHandler = () => {
       if (this.chipText?.scene) this.render();
@@ -178,6 +189,7 @@ export class CasinoScene extends Phaser.Scene {
   private resetRuntimeUiState() {
     this.diceImages = [];
     this.diceSprites = this.diceImages;
+    this.diceSlots = [];
     this.lockTexts = [];
     this.chestTexts.clear();
 
@@ -195,14 +207,22 @@ export class CasinoScene extends Phaser.Scene {
     this.locks = [...hand.locks];
     this.rollsLeft = hand.rollsLeft;
     this.tableActive = hand.tableActive;
-    this.crapsTableActive = false;
+    this.isRolling = false;
+    this.resetCrapsRound();
     if (this.hasCompletedFiveOfAKind()) this.locks = [true, true, true, true, true];
+  }
+
+  private resetCrapsRound() {
+    this.crapsTableActive = false;
+    this.crapsPoint = null;
+    this.crapsPointRolls = 0;
+    this.crapsAwaitingRoll = false;
   }
 
   private clearFivesHandRuntime() {
     this.tableActive = false;
     this.isRolling = false;
-    this.crapsTableActive = false;
+    this.resetCrapsRound();
     this.rollsLeft = 3;
     this.locks = [false, false, false, false, false];
     this.dice = [1, 1, 1, 1, 1];
@@ -225,9 +245,11 @@ export class CasinoScene extends Phaser.Scene {
   }
 
   private drawDiceRow(cx: number, y: number) {
+    this.diceRowCenterX = cx;
+    this.diceRowY = y;
     for (let i = 0; i < 5; i++) {
       const x = cx - 160 + i * 80;
-      this.add.rectangle(x, y, 62, 62, 0x183447, 1).setStrokeStyle(1, 0x3a6688);
+      const slot = this.add.rectangle(x, y, 62, 62, 0x183447, 1).setStrokeStyle(1, 0x3a6688);
       const die = this.add.image(x, y - 6, this.getDiceTextureKey(this.dice[i]))
         .setDisplaySize(43, 43);
       const lock = this.add.text(x, y + 22, 'UNLOCK', {
@@ -246,6 +268,7 @@ export class CasinoScene extends Phaser.Scene {
         this.render();
       });
 
+      this.diceSlots.push(slot);
       this.diceImages.push(die);
       this.lockTexts.push(lock);
     }
@@ -264,10 +287,21 @@ export class CasinoScene extends Phaser.Scene {
       return button;
     };
 
-    makeButton(cx - 180, 'START FIVES (10)', () => this.startFives());
+    this.fivesButton = makeButton(cx - 180, 'START FIVES (10)', () => this.startFives());
     this.rollButton = makeButton(cx - 40, 'ROLL', () => this.rollDice());
-    makeButton(cx + 70, 'CASH OUT', () => this.cashOut());
-    makeButton(cx + 190, 'CRAPS (2)', () => this.playCraps());
+    this.cashOutButton = makeButton(cx + 70, 'CASH OUT', () => this.cashOut());
+    this.crapsButton = makeButton(cx + 190, 'CRAPS (2)', () => this.playCraps());
+  }
+
+  private updateTableStartButtons() {
+    const busy = this.isRolling;
+    [this.fivesButton, this.crapsButton].forEach((button) => {
+      if (!button?.scene) return;
+      button.setColor(busy ? PALETTE.textMuted : '#000000');
+      button.setBackgroundColor(busy ? '#3e4f5c' : '#f4b860');
+      if (busy && button.input?.enabled) button.disableInteractive();
+      else if (!busy && !button.input?.enabled) button.setInteractive({ useHandCursor: true });
+    });
   }
 
   private drawTableInfoButton(x: number, y: number, label: string) {
@@ -290,16 +324,102 @@ export class CasinoScene extends Phaser.Scene {
     const overlay = this.add.rectangle(width / 2, height / 2, width, height, 0x000000, 0.62)
       .setInteractive()
       .setDepth(500);
-    const panel = this.add.rectangle(width / 2, height / 2, 900, 570, 0x153449, 0.98)
+    const isCraps = section === 'craps';
+    const panelHeight = isCraps ? 540 : 570;
+    const panel = this.add.rectangle(width / 2, height / 2, 900, panelHeight, 0x153449, 0.98)
       .setStrokeStyle(2, 0x4f7ea1)
       .setDepth(501);
-    const title = this.add.text(width / 2, height / 2 - 255, 'CASINO TABLE REWARDS', {
+    const title = this.add.text(width / 2, height / 2 - panelHeight / 2 + 30, isCraps ? 'CRAPS — PASS LINE RULES' : 'CASINO TABLE REWARDS', {
       fontFamily: 'Orbitron',
       fontSize: '23px',
       color: PALETTE.accent
     }).setOrigin(0.5).setDepth(502);
-    const body = section === 'fives'
-      ? [
+    const content: Phaser.GameObjects.GameObject[] = [];
+    if (isCraps) {
+      const contentTop = height / 2 - 190;
+      content.push(this.add.text(width / 2 - 420, contentTop, [
+        'CRAPS — PASS LINE  •  2 chips',
+        '',
+        '1 · COME-OUT ROLL',
+        '   7 or 11 ............... NATURAL — WIN',
+        '   2, 3, or 12 ........... CRAPS — LOSS',
+        '   4, 5, 6, 8, 9, or 10 → THE POINT',
+        '            ▼ point set',
+        '2 · POINT ROLLS  (click ROLL POINT)',
+        '   Point repeats ......... WIN',
+        '   7 ..................... SEVEN-OUT — LOSS',
+        '',
+        'PAYOUTS — CHESTS DOUBLED',
+        '   Natural 7/11 .......... GOLD × total × 2',
+        '   Hard point (pair) ..... GOLD × point × 2',
+        '   Easy point (mixed) .... SILVER × point × 2',
+        '   Craps / seven-out ..... no chest',
+        '   60-roll table limit ... 2-chip stake returned'
+      ].join('\n'), {
+        fontFamily: 'Orbitron',
+        fontSize: '12px',
+        color: PALETTE.text,
+        lineSpacing: 6,
+        wordWrap: { width: 470 }
+      }).setOrigin(0, 0).setDepth(502));
+
+      const diagramX = width / 2 + 60;
+      const headerY = contentTop;
+      content.push(
+        this.add.text(diagramX, headerY, 'HARD', {
+          fontFamily: 'Orbitron', fontSize: '12px', color: PALETTE.accent
+        }).setOrigin(0, 0).setDepth(502),
+        this.add.text(diagramX + 55, headerY + 1, '(matching pair)', {
+          fontFamily: 'Orbitron', fontSize: '10px', color: PALETTE.textMuted
+        }).setOrigin(0, 0).setDepth(502),
+        this.add.text(diagramX + 165, headerY, 'EASY', {
+          fontFamily: 'Orbitron', fontSize: '12px', color: PALETTE.accentSoft
+        }).setOrigin(0, 0).setDepth(502),
+        this.add.text(diagramX + 210, headerY + 1, '(mixed pair)', {
+          fontFamily: 'Orbitron', fontSize: '10px', color: PALETTE.textMuted
+        }).setOrigin(0, 0).setDepth(502)
+      );
+      const ways: Array<{ point: number; hard: [number, number]; easy: [number, number] }> = [
+        { point: 4, hard: [2, 2], easy: [1, 3] },
+        { point: 6, hard: [3, 3], easy: [1, 5] },
+        { point: 8, hard: [4, 4], easy: [2, 6] },
+        { point: 10, hard: [5, 5], easy: [4, 6] }
+      ];
+      ways.forEach((way, index) => {
+        const y = headerY + 34 + index * 34;
+        content.push(
+          this.add.text(diagramX, y, `${way.point}`, {
+            fontFamily: 'Orbitron', fontSize: '12px', color: PALETTE.accent
+          }).setOrigin(0, 0.5).setDepth(502),
+          this.add.image(diagramX + 34, y, this.getDiceTextureKey(way.hard[0])).setDisplaySize(22, 22).setDepth(502),
+          this.add.image(diagramX + 59, y, this.getDiceTextureKey(way.hard[1])).setDisplaySize(22, 22).setDepth(502),
+          this.add.text(diagramX + 74, y, `${way.hard[0]}+${way.hard[1]}`, {
+            fontFamily: 'Orbitron', fontSize: '10px', color: PALETTE.text
+          }).setOrigin(0, 0.5).setDepth(502),
+          this.add.text(diagramX + 165, y, `${way.point}`, {
+            fontFamily: 'Orbitron', fontSize: '12px', color: PALETTE.accentSoft
+          }).setOrigin(0, 0.5).setDepth(502),
+          this.add.image(diagramX + 199, y, this.getDiceTextureKey(way.easy[0])).setDisplaySize(22, 22).setDepth(502),
+          this.add.image(diagramX + 224, y, this.getDiceTextureKey(way.easy[1])).setDisplaySize(22, 22).setDepth(502),
+          this.add.text(diagramX + 239, y, `${way.easy[0]}+${way.easy[1]}`, {
+            fontFamily: 'Orbitron', fontSize: '10px', color: PALETTE.text
+          }).setOrigin(0, 0.5).setDepth(502)
+        );
+      });
+      content.push(this.add.text(diagramX, headerY + 176, [
+        'A point made with a matching pair is HARD.',
+        'Any other pair is EASY. Only 4, 6, 8 and 10',
+        'can be hard.',
+        '',
+        'The point stays live between rolls —',
+        'keep clicking ROLL POINT until it repeats',
+        'or a 7 ends the round.'
+      ].join('\n'), {
+        fontFamily: 'Orbitron', fontSize: '11px', color: PALETTE.textMuted,
+        lineSpacing: 5, wordWrap: { width: 330 }
+      }).setOrigin(0, 0).setDepth(502));
+    } else {
+      const body = [
         'FIVES — roll five dice, lock dice between rolls, then CASH OUT.',
         ...FIVES_REWARD_DESCRIPTIONS.map((reward) =>
           `${reward.combo} → ${reward.combo === 'No combo' ? `${reward.chestType} chest ×5` : `${reward.chestType} chest × pip sum`} (${reward.description})`),
@@ -307,29 +427,18 @@ export class CasinoScene extends Phaser.Scene {
         'CHEST DIAMOND BONUS (chance per chest):',
         'Bronze 5%: 1–3  •  Silver 10%: 1–3  •  Gold 15%: 1–5',
         'Diamond 20%: 3–10  •  Master 25%: 5–25'
-      ].join('\n')
-      : [
-        'CRAPS — pay 2 chips for two dice.',
-        'Natural 7 or 11 → GOLD chest × roll total.',
-        'A hard point (matching dice) → GOLD chest × point.',
-        'A non-hard point → SILVER chest × point.',
-        'Craps or seven-out → no chest.',
-        'A point that runs 60 rolls → BRONZE chest × point.',
-        '',
-        'Chest diamond bonuses are rolled when chests are opened:',
-        'Bronze 5%: 1–3  •  Silver 10%: 1–3  •  Gold 15%: 1–5',
-        'Diamond 20%: 3–10  •  Master 25%: 5–25'
       ].join('\n');
-    const text = this.add.text(width / 2, height / 2 - 8, body, {
-      fontFamily: 'Orbitron',
-      fontSize: '11px',
-      color: PALETTE.text,
-      lineSpacing: 7,
-      align: 'center',
-      wordWrap: { width: 820 }
-    }).setOrigin(0.5).setDepth(502);
+      content.push(this.add.text(width / 2, height / 2 - 8, body, {
+        fontFamily: 'Orbitron',
+        fontSize: '11px',
+        color: PALETTE.text,
+        lineSpacing: 7,
+        align: 'center',
+        wordWrap: { width: 820 }
+      }).setOrigin(0.5).setDepth(502));
+    }
     let close = () => undefined;
-    const closeButton = this.add.text(width / 2, height / 2 + 245, 'CLOSE', {
+    const closeButton = this.add.text(width / 2, height / 2 + panelHeight / 2 - 30, 'CLOSE', {
       fontFamily: 'Orbitron',
       fontSize: '12px',
       color: PALETTE.textMuted,
@@ -340,7 +449,7 @@ export class CasinoScene extends Phaser.Scene {
     this.input.keyboard?.on('keydown-ESC', escHandler);
     close = () => {
       this.input.keyboard?.off('keydown-ESC', escHandler);
-      [overlay, panel, title, text, closeButton].forEach((element) => element.destroy());
+      [overlay, panel, title, ...content, closeButton].forEach((element) => element.destroy());
       this.modalOpen = false;
     };
     overlay.on('pointerdown', close);
@@ -400,24 +509,27 @@ export class CasinoScene extends Phaser.Scene {
   }
 
   private startFives() {
-    if (this.modalOpen || this.activeRewardDetailClose) return;
+    if (this.modalOpen || this.activeRewardDetailClose || this.isRolling) return;
     const progress = CasinoProgressStore.get(this);
     if (this.tableActive) return AlertManager.toast(this, { type: 'warning', message: 'Finish current table first.' });
+    if (this.crapsAwaitingRoll) return AlertManager.toast(this, { type: 'warning', message: 'Finish the craps point first.' });
     if (progress.chips < 10) return AlertManager.toast(this, { type: 'warning', message: 'Need 10 chips for Fives.' });
 
     this.dice = [1, 1, 1, 1, 1];
     this.locks = [false, false, false, false, false];
     this.rollsLeft = 3;
     this.tableActive = true;
-    this.crapsTableActive = false;
+    this.resetCrapsRound();
     CasinoProgressStore.mutate(this, (current) => ({ ...current, chips: current.chips - 10 }));
     this.trackCasinoTablePlay();
+    this.render();
     this.rollDice();
     this.render();
   }
 
   private async rollDice() {
     if (this.modalOpen || this.activeRewardDetailClose) return;
+    if (this.crapsAwaitingRoll) return this.rollCrapsPoint();
     const lockedCost = this.getLockedDiceRerollCost();
     const progress = CasinoProgressStore.get(this);
     if (!this.tableActive || this.rollsLeft <= 0 || this.isRolling) return;
@@ -426,6 +538,7 @@ export class CasinoScene extends Phaser.Scene {
     if (progress.chips < lockedCost) return AlertManager.toast(this, { type: 'warning', message: `Need ${lockedCost} chips to re-roll with locked dice.` });
     if (lockedCost > 0) CasinoProgressStore.mutate(this, (current) => ({ ...current, chips: current.chips - lockedCost }));
     this.isRolling = true;
+    this.updateTableStartButtons();
     AudioManager.playSfx(this, 'chest-open');
     const isGuaranteed = progress.fivesGauge >= FIVES_GAUGE_MAX;
     if (isGuaranteed) {
@@ -476,37 +589,75 @@ export class CasinoScene extends Phaser.Scene {
     }));
     this.clearFivesHandRuntime();
     this.clearSavedFivesHand();
-    this.crapsTableActive = false;
     if (payout.combo === 'Five-of-a-kind') AchievementStore.unlock(this, 'jackpot');
     this.render();
   }
 
   private playCraps() {
-    if (this.modalOpen || this.activeRewardDetailClose) return;
+    if (this.modalOpen || this.activeRewardDetailClose || this.isRolling) return;
     const progress = CasinoProgressStore.get(this);
     if (this.tableActive) return AlertManager.toast(this, { type: 'warning', message: 'Finish current table first.' });
-    if (progress.chips < 2) return AlertManager.toast(this, { type: 'warning', message: 'Need 2 chips for Craps.' });
+    if (this.crapsAwaitingRoll) return AlertManager.toast(this, { type: 'warning', message: 'Finish the current point first.' });
+    if (progress.chips < CRAPS_STAKE) return AlertManager.toast(this, { type: 'warning', message: `Need ${CRAPS_STAKE} chips for Craps.` });
 
-    AudioManager.playSfx(this, 'chest-open');
-    const outcome = this.resolveCrapsRound();
+    const roll = this.rollCrapsDice();
+    const outcome = resolveCrapsComeOut(roll);
     this.crapsTableActive = true;
-    this.dice = [outcome.finalRoll[0], outcome.finalRoll[1], 1, 1, 1];
+    this.crapsPoint = outcome.point;
+    this.crapsPointRolls = 0;
+    this.crapsAwaitingRoll = !outcome.resolved;
+    this.dice = [roll[0], roll[1], 1, 1, 1];
     this.locks = [true, true, false, false, false];
 
     CasinoProgressStore.mutate(this, (current) => ({
       ...current,
-      chips: current.chips - 2,
+      chips: current.chips - CRAPS_STAKE + (outcome.refund ? CRAPS_STAKE : 0),
       fivesGauge: 0,
       chests: outcome.chestType
         ? { ...current.chests, [outcome.chestType]: current.chests[outcome.chestType] + outcome.chestCount }
         : current.chests
     }));
     this.trackCasinoTablePlay();
+    AudioManager.playSfx(this, 'chest-open');
+    this.presentCrapsRoll(outcome);
+  }
 
-    const chestText = outcome.chestType ? `${outcome.chestType} x${outcome.chestCount}` : 'no chest';
-    void AnimationManager.animateDiceRoll(this, this.dice, this.diceSprites, { locked: [false, false, true, true, true], jitter: 8 });
-    this.statusText.setText(`Craps: ${outcome.summary} • ${chestText}`);
+  private rollCrapsPoint() {
+    if (this.modalOpen || this.activeRewardDetailClose) return;
+    if (!this.crapsTableActive || !this.crapsAwaitingRoll || this.isRolling || this.crapsPoint === null) return;
+    const point = this.crapsPoint;
+    const roll = this.rollCrapsDice();
+    const outcome = resolveCrapsPointRoll(roll, point, this.crapsPointRolls);
+    this.crapsPointRolls += 1;
+    this.crapsPoint = outcome.point;
+    this.crapsAwaitingRoll = !outcome.resolved;
+    this.dice = [roll[0], roll[1], 1, 1, 1];
+    this.locks = [true, true, false, false, false];
+    if (outcome.chestType || outcome.refund) {
+      CasinoProgressStore.mutate(this, (current) => ({
+        ...current,
+        chips: current.chips + (outcome.refund ? CRAPS_STAKE : 0),
+        chests: outcome.chestType
+          ? { ...current.chests, [outcome.chestType]: current.chests[outcome.chestType] + outcome.chestCount }
+          : current.chests
+      }));
+    }
+    AudioManager.playSfx(this, 'chest-open');
+    this.presentCrapsRoll(outcome);
+  }
+
+  private presentCrapsRoll(outcome: CrapsOutcome) {
+    const chestText = outcome.chestType
+      ? `${outcome.chestType} x${outcome.chestCount}`
+      : outcome.refund ? '' : outcome.resolved ? 'no chest' : '';
+    this.isRolling = true;
+    this.updateTableStartButtons();
     this.render(outcome.summary, chestText);
+    void AnimationManager.animateDiceRoll(this, this.dice.slice(0, 2), this.diceSprites.slice(0, 2), { locked: [false, false], jitter: 8 })
+      .finally(() => {
+        this.isRolling = false;
+        if (this.sys.isActive()) this.render(outcome.summary, chestText);
+      });
   }
 
   private trackCasinoTablePlay() {
@@ -533,38 +684,6 @@ export class CasinoScene extends Phaser.Scene {
 
   private rollCrapsDice(): [number, number] {
     return [secureRandomBetween(1, 6), secureRandomBetween(1, 6)];
-  }
-
-  private resolveCrapsRound(): { finalRoll: [number, number]; summary: string; chestType: ChestType | null; chestCount: number } {
-    const firstRoll = this.rollCrapsDice();
-    const firstSum = firstRoll[0] + firstRoll[1];
-    if (firstSum === 7 || firstSum === 11) {
-      return { finalRoll: firstRoll, summary: `Natural ${firstSum} on ${firstRoll.join('+')}`, chestType: 'Gold', chestCount: firstSum };
-    }
-    if (firstSum === 2 || firstSum === 3 || firstSum === 12) {
-      return { finalRoll: firstRoll, summary: `Craps ${firstSum} on ${firstRoll.join('+')}`, chestType: null, chestCount: 0 };
-    }
-
-    const point = firstSum;
-    let finalRoll = firstRoll;
-    for (let rollCount = 1; rollCount <= 60; rollCount++) {
-      finalRoll = this.rollCrapsDice();
-      const sum = finalRoll[0] + finalRoll[1];
-      if (sum === point) {
-        const isHardPoint = finalRoll[0] === finalRoll[1];
-        return {
-          finalRoll,
-          summary: `Point ${point} made with ${finalRoll.join('+')}`,
-          chestType: isHardPoint ? 'Gold' : 'Silver',
-          chestCount: sum
-        };
-      }
-      if (sum === 7) {
-        return { finalRoll, summary: `Seven-out against point ${point} (${finalRoll.join('+')})`, chestType: null, chestCount: 0 };
-      }
-    }
-
-    return { finalRoll, summary: `Point ${point} pushed after a long table`, chestType: 'Bronze', chestCount: point };
   }
 
 
@@ -1107,22 +1226,28 @@ export class CasinoScene extends Phaser.Scene {
   }
 
   private render(crapsSummary?: string, crapsChestText?: string) {
+    this.updateTableStartButtons();
     const showFivesDice = this.tableActive;
     const showCrapsDice = !this.tableActive && this.crapsTableActive;
+    const diceX = (index: number) => showCrapsDice
+      ? this.diceRowCenterX + (index === 0 ? -45 : 45)
+      : this.diceRowCenterX - 160 + index * 80;
 
+    this.diceSlots.forEach((slot, i) => {
+      if (!slot?.scene) return;
+      slot.setVisible(this.tableActive || (this.crapsTableActive ? i < 2 : true));
+      slot.setPosition(diceX(i), this.diceRowY);
+    });
     this.diceImages.forEach((image, i) => {
       if (!image?.scene) return;
       image.setTexture(this.getDiceTextureKey(this.dice[i] ?? 1));
+      image.setPosition(diceX(i), this.diceRowY - 6);
       image.setVisible(showFivesDice || (showCrapsDice && i < 2));
     });
     this.lockTexts.forEach((text, i) => {
       if (!text?.scene) return;
-      text.setVisible(showFivesDice || (showCrapsDice && i < 2));
-      if (showCrapsDice && i < 2) {
-        text.setText('CRAPS');
-        text.setColor(PALETTE.accentSoft);
-        return;
-      }
+      text.setVisible(showFivesDice);
+      text.setPosition(this.diceRowCenterX - 160 + i * 80, this.diceRowY + 22);
       text.setText(this.locks[i] ? 'LOCKED' : 'UNLOCK');
       text.setColor(this.locks[i] ? PALETTE.accentSoft : PALETTE.textMuted);
     });
@@ -1132,25 +1257,40 @@ export class CasinoScene extends Phaser.Scene {
     this.fivesGaugeFill.setDisplaySize(gaugeWidth, 8);
     this.fivesGaugeText.setText(`FIVES GAUGE: ${formatCompact(progress.fivesGauge)}/${formatCompact(FIVES_GAUGE_MAX)}`);
     const lockedCost = this.getLockedDiceRerollCost();
-    const canRoll = this.canRollFives(progress);
-    this.rollButton.setText(lockedCost > 0 ? `ROLL (-${lockedCost})` : 'ROLL');
+    const canRoll = this.tableActive ? this.canRollFives(progress) : this.crapsAwaitingRoll && !this.isRolling;
+    this.rollButton.setText(this.crapsAwaitingRoll
+      ? 'ROLL POINT'
+      : this.tableActive
+        ? lockedCost > 0 ? `ROLL (-${lockedCost})` : 'ROLL'
+        : 'ROLL');
     this.rollButton.setColor(canRoll ? '#000000' : PALETTE.textMuted);
     this.rollButton.setBackgroundColor(canRoll ? '#f4b860' : '#3e4f5c');
     if (canRoll && !this.rollButton.input?.enabled) this.rollButton.setInteractive({ useHandCursor: true });
     else if (!canRoll && this.rollButton.input?.enabled) this.rollButton.disableInteractive();
+    const canCashOut = this.tableActive && this.rollsLeft < 3 && !this.isRolling;
+    this.cashOutButton.setColor(canCashOut ? '#000000' : PALETTE.textMuted);
+    this.cashOutButton.setBackgroundColor(canCashOut ? '#f4b860' : '#3e4f5c');
+    if (canCashOut && !this.cashOutButton.input?.enabled) this.cashOutButton.setInteractive({ useHandCursor: true });
+    else if (!canCashOut && this.cashOutButton.input?.enabled) this.cashOutButton.disableInteractive();
     if (this.tableActive) {
       const currentCombo = evaluateFivesCombo(this.dice);
       this.comboText.setText(
         `Current Fives: ${currentCombo.combo} — ${currentCombo.layout} • ${currentCombo.chestType} x${currentCombo.chestCount} (sum ${currentCombo.pipSum})`
       );
     } else if (this.crapsTableActive) {
-      this.comboText.setText('Craps table resolved. Start Fives to view combo payout previews.');
+      this.comboText.setText(this.crapsAwaitingRoll && this.crapsPoint !== null
+        ? `Craps — POINT ${this.crapsPoint} • ${this.crapsPointRolls}/${CRAPS_MAX_POINT_ROLLS} point rolls • a 7 ends the round`
+        : 'Craps table resolved. Play again or start Fives.');
     } else {
       this.comboText.setText('Start Fives or Craps to roll dice.');
     }
     this.statusText.setText(crapsSummary
-      ? `Craps: ${crapsSummary} • ${crapsChestText}`
-      : (this.tableActive ? `Rolls left: ${this.rollsLeft}  •  Locked dice reroll cost: ${lockedCost} chips` : `CHIPS AVAILABLE: ${formatCompact(progress.chips)}  •  Fives Roller: pay 10 chips. Craps: pay 2 chips, two dice, natural 7/11 wins.`));
+      ? `Craps: ${crapsSummary}${crapsChestText ? ` • ${crapsChestText}` : ''}`
+      : this.tableActive
+        ? `Rolls left: ${this.rollsLeft}  •  Locked dice reroll cost: ${lockedCost} chips`
+        : this.crapsAwaitingRoll && this.crapsPoint !== null
+          ? `Craps: Point ${this.crapsPoint} is live — click ROLL POINT.`
+          : `CHIPS AVAILABLE: ${formatCompact(progress.chips)}  •  Fives: pay 10 chips. Craps: pay ${CRAPS_STAKE} chips — natural 7/11 wins, make your point before a 7.`);
     this.chestTexts.forEach((text, type) => text.setText(`${type}: ${progress.chests[type]}`));
 
     if (progress.fivesGauge >= FIVES_GAUGE_MAX) {

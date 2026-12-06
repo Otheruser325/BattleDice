@@ -111,6 +111,7 @@ export interface DiceDefinition {
   transformStats?: DiceTransformStats[];
   transformFlags?: string[];
   isBoss?: boolean;
+  isMinion?: boolean;
 }
 
 export interface LoadoutEntry {
@@ -198,6 +199,11 @@ export interface ClientBattleDie {
   attacksRemaining: number;
   gridPosition?: BattlePosition;
   transformIndex?: number;
+  shieldHp?: number;
+  shieldTurns?: number;
+  bubbleStacks?: number;
+  bubbleCriticalChance?: number;
+  bubbleCriticalDamage?: number;
 }
 
 export interface ClientBattleState {
@@ -230,7 +236,9 @@ export interface CombatEvent {
   sourceId?: string;
   targetId?: string;
   amount?: number;
+  absorbed?: number;
   critical?: boolean;
+  position?: BattlePosition;
 }
 
 export interface CombatResolution {

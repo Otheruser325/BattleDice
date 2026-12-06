@@ -3,7 +3,7 @@
   "title": "Spear Dice",
   "attack": 26,
   "health": 920,
-  "range": 2,
+  "range": 3,
   "attackSfx": "dice_spear_skill",
   "rarity": "Uncommon",
   "skills": [

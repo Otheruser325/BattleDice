@@ -298,6 +298,15 @@ arenaRoom.configure({
   lobbyJoinWindowMs: serverConfig.lobbyJoinWindowMs
 });
 
+if (serverConfig.localOpponent) {
+  const localOpponentId = arenaRoom.addLocalOpponent({ delayMs: serverConfig.localOpponentDelayMs });
+  if (localOpponentId) {
+    console.log('[server] local PvP opponent queued; use matchmaking from one client to play it.');
+  } else {
+    console.error('[server] local PvP opponent could not be registered.');
+  }
+}
+
 server.on('error', (error) => {
   console.error('[server] HTTP server error.', error);
   process.exitCode = 1;

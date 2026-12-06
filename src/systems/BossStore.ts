@@ -1,6 +1,6 @@
 import type Phaser from 'phaser';
 import { readIntegrityChecked, writeIntegrityChecked } from '../utils/SecureStorage';
-import type { DungeonBossMinionType, DungeonBossType } from './DungeonEvent';
+import type { DungeonBossMinionType, DungeonBossType } from './dungeon/DungeonEvent';
 
 export const BOSSFIGHT_PROGRESS_KEY = 'arena:bossfightProgress';
 export const BOSSFIGHT_MENU_STATE_KEY = 'arena:bossfightMenuState';

@@ -1,13 +1,27 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { before } from 'node:test';
+import { installTestSecureStorage } from './helpers/secure-storage';
 import type {
   ArenaMultiplayerHandlers,
   ArenaMultiplayerJoinOptions,
   ArenaMultiplayerMatchSetup,
   ArenaMultiplayerStatus,
   ArenaMultiplayerTurnResolution
-} from '../src/systems/ArenaMultiplayerClient';
-import { MultiplayerStore, normalizeLobbyCode, type MultiplayerTransport } from '../src/systems/MultiplayerStore';
+} from '../src/systems/multiplayer/ArenaMultiplayerClient';
+import { MultiplayerStore, normalizeLobbyCode, type MultiplayerTransport } from '../src/systems/multiplayer/MultiplayerStore';
+import { resolveCasinoProgress } from '../src/systems/casino/CasinoProgressStore';
+import {
+  applyTrophyMatchDelta,
+  formatTrophyCount,
+  formatTrophyMatchDelta,
+  getTrophyMatchDelta,
+  getTrophyRoadClaimStatus,
+  getTrophyRoadMilestoneTitle,
+  getTrophyRoadRank,
+  TROPHY_ROAD_MARKS,
+  TROPHY_ROAD_MILESTONES,
+  TROPHY_ROAD_TIERS_PER_MARK
+} from '../src/systems/multiplayer/TrophyRoad';
 import {
   BOT_VICTORY_TOKEN_REWARDS,
   BOT_FIRST_WIN_KEY,
@@ -15,7 +29,9 @@ import {
   SingleplayerStore,
   isVersusBotFirstWinEligible,
   normalizeVersusBotConfig
-} from '../src/systems/SingleplayerStore';
+} from '../src/systems/singleplayer/SingleplayerStore';
+
+before(installTestSecureStorage);
 
 class FakeMultiplayerTransport implements MultiplayerTransport {
   configured = true;
@@ -272,4 +288,82 @@ test('SingleplayerStore normalizes bot settings and persists first-win claims', 
   registry.delete(BOT_FIRST_WIN_KEY);
   assert.deepEqual(store.markBotFirstWinClaimed(scene, 'Easy'), ['Easy']);
   assert.deepEqual(store.getClaimedBotFirstWins(scene), ['Easy']);
+});
+
+test('Casino progress loading preserves saved chests, hands, and gauge', () => {
+  const progress = resolveCasinoProgress({
+    chips: 42,
+    chests: { Bronze: 2, Silver: 0, Gold: 3, Diamond: 0, Master: 1 },
+    fivesHand: {
+      dice: [1, 2, 3, 4, 5],
+      locks: [true, false, false, false, false],
+      rollsLeft: 2,
+      tableActive: true
+    },
+    fivesGauge: 120
+  });
+
+  assert.equal(progress.chips, 42);
+  assert.equal(progress.chests.Gold, 3);
+  assert.equal(progress.chests.Master, 1);
+  assert.equal(progress.fivesGauge, 120);
+  assert.equal(progress.fivesHand?.tableActive, true);
+  assert.deepEqual(progress.fivesHand?.dice, [1, 2, 3, 4, 5]);
+});
+
+test('Trophy Road uses base PvP awards, scaled upsets, and a loss floor', () => {
+  assert.equal(getTrophyMatchDelta('draw', 900, 100), 0);
+  assert.equal(getTrophyMatchDelta('victory', 500, 540), 40);
+  assert.equal(getTrophyMatchDelta('victory', 500, 550), 41);
+  assert.equal(getTrophyMatchDelta('victory', 500, 1_500), 80);
+  assert.equal(getTrophyMatchDelta('defeat', 500, 500), -20);
+  assert.equal(getTrophyMatchDelta('defeat', 500, 100), -27);
+  assert.equal(getTrophyMatchDelta('defeat', 1_500, 500), -40);
+
+  assert.equal(applyTrophyMatchDelta(500, -27), 473);
+  assert.equal(applyTrophyMatchDelta(10, -40), 5);
+  assert.equal(applyTrophyMatchDelta(4, -40), 4);
+  assert.equal(applyTrophyMatchDelta(3, 80), 83);
+
+  assert.equal(formatTrophyMatchDelta(500, 473), 'Trophy Road: -27 trophies (473 total)');
+  assert.equal(formatTrophyMatchDelta(10, 5), 'Trophy Road: -5 trophies (5 total)');
+  assert.equal(formatTrophyMatchDelta(4, 4), 'Trophy Road: 0 trophies (4 total)');
+  assert.equal(formatTrophyMatchDelta(500, 540), 'Trophy Road: +40 trophies (540 total)');
+  assert.equal(formatTrophyMatchDelta(999, 1_040), 'Trophy Road: +41 trophies (1,040 total)');
+  assert.equal(formatTrophyCount(1_234), '1,234');
+  assert.equal(formatTrophyCount(0), '0');
+});
+
+test('Trophy Road generates five Roman tiers for each mark and resolves the current rank', () => {
+  assert.equal(TROPHY_ROAD_MILESTONES.length, TROPHY_ROAD_MARKS.length * TROPHY_ROAD_TIERS_PER_MARK);
+  for (const mark of TROPHY_ROAD_MARKS) {
+    const milestones = TROPHY_ROAD_MILESTONES.filter((milestone) => milestone.mark === mark);
+    assert.equal(milestones.length, TROPHY_ROAD_TIERS_PER_MARK);
+    assert.deepEqual(milestones.map((milestone) => milestone.tier), [1, 2, 3, 4, 5]);
+    assert.deepEqual(milestones.map((milestone) => getTrophyRoadMilestoneTitle(milestone)), [
+      `${mark} I`,
+      `${mark} II`,
+      `${mark} III`,
+      `${mark} IV`,
+      `${mark} V`
+    ]);
+  }
+
+  assert.equal(getTrophyRoadRank(0).title, 'Bronze I');
+  assert.equal(getTrophyRoadRank(349).title, 'Bronze IV');
+  assert.equal(getTrophyRoadRank(350).title, 'Bronze V');
+  assert.equal(getTrophyRoadRank(500).title, 'Silver I');
+  assert.equal(getTrophyRoadRank(1_234).title, 'Silver III');
+  assert.equal(getTrophyRoadRank(2_999).title, 'Gold IV');
+  assert.equal(getTrophyRoadRank(3_000).title, 'Gold V');
+  assert.equal(getTrophyRoadRank(99_999).title, 'Gold V');
+});
+
+test('Trophy Road milestones report locked, claimable, and claimed states', () => {
+  const start = TROPHY_ROAD_MILESTONES[0];
+  const next = TROPHY_ROAD_MILESTONES[1];
+  assert.equal(getTrophyRoadClaimStatus(start, 0, []), 'claimable');
+  assert.equal(getTrophyRoadClaimStatus(start, 0, [start.id]), 'claimed');
+  assert.equal(getTrophyRoadClaimStatus(next, 0, [start.id]), 'locked');
+  assert.equal(getTrophyRoadClaimStatus(next, next.trophies, [start.id]), 'claimable');
 });

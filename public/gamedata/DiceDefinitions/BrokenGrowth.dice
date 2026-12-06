@@ -10,6 +10,9 @@
       "type": "CombatEnd",
       "title": "Corrupted Growth",
       "description": "{growthChance} chance to increase its attack count by {growthDelta}. There's a chance that the growth might fail, reducing its attack count by 1.",
+	  "classBenefits": {
+        "growthChance": [0.0, 0.015, 0.03, 0.045, 0.06, 0.075, 0.09, 0.105, 0.12, 0.135, 0.15, 0.165, 0.18, 0.195, 0.21]
+      },
       "modifiers": {
         "hasGrowth": true,
         "growthDelta": 1,

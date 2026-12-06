@@ -1,7 +1,7 @@
 {
   "name": "battle-dice-autoroller",
   "private": true,
-  "version": "0.8.0-beta",
+  "version": "0.10.0-beta",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -20,7 +20,10 @@
     "server:dev": "npm --prefix server run dev",
     "server:build": "npm --prefix server run build",
     "server:test": "npm --prefix server test",
-    "test:pve": "node scripts/run-pve-tests.mjs"
+    "pvp:local": "npm run server:build && node server/scripts/local-pvp-match.mjs",
+    "pvp:play": "node scripts/play-local-pvp.mjs",
+    "test:pve": "node scripts/run-pve-tests.mjs",
+    "test:meteor": "node scripts/run-pve-tests.mjs --suite=battle-hooks --test-name-pattern=\"Meteor battle smoke\" --require-test-name=\"Meteor battle smoke\""
   },
   "dependencies": {
     "@rivalis/browser": "^6.0.0",

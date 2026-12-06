@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
 import type { DiceCard } from './combat/dice-cards.js';
 import type { ClientBattleState, LoadoutEntry, MatchRules, OwnerId } from './combat/types.js';
+import type { CombatPresentation } from './combat/presentation.js';
 
 export const ARENA_ROOM_ID = 'arena';
 export const MAX_CLIENT_MESSAGE_BYTES = 32 * 1024;
@@ -17,6 +18,7 @@ export const TOPICS = {
   multiplayerLeave: 'arena:multiplayer:leave',
   multiplayerState: 'arena:multiplayer:state',
   turnSync: 'arena:turn:sync',
+  turnReverse: 'arena:turn:reverse',
   turnState: 'arena:turn:state'
 } as const;
 
@@ -26,7 +28,8 @@ export type ClientTopic =
   | 'arena:multiplayer:create'
   | 'arena:multiplayer:join'
   | 'arena:multiplayer:leave'
-  | 'arena:turn:sync';
+  | 'arena:turn:sync'
+  | 'arena:turn:reverse';
 
 export type ServerTopic =
   | 'arena:matchmaking:state'
@@ -41,6 +44,7 @@ export interface JoinRequest {
   lobbyAction?: LobbyAction;
   lobbyCode?: string;
   ruleset: 'classic';
+  trophies: number;
   rules: MatchRules;
   loadoutTypeIds: string[];
   loadout: LoadoutEntry[];
@@ -60,10 +64,18 @@ export interface TurnSyncRequest {
   requestId?: string;
 }
 
+export interface ReverseSwapRequest {
+  turn: number;
+  instanceId: string;
+  targetInstanceId: string;
+  requestId?: string;
+}
+
 export interface MatchSetupPayload {
   matchId: string;
   selfOwner: OwnerId;
   opponentName: string;
+  opponentTrophies: number;
   playerName: string;
   rules: MatchRules;
   phase: 'placement' | 'combat' | 'complete';
@@ -110,6 +122,7 @@ export interface TurnEvent {
   diceCardOffer?: DiceCard[];
   diceCardPicksUsed?: number;
   events?: string[];
+  presentation?: CombatPresentation;
 }
 
 export type ValidationResult<T> =
@@ -124,6 +137,7 @@ const LOBBY_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
 const GRID_LIMIT = 5;
 const MAX_TURN = 1_000_000;
 const MAX_DICE = 25;
+const MAX_TROPHIES = 1_000_000;
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: true });
@@ -179,6 +193,19 @@ export function generateLobbyCode(): string {
     code += LOBBY_CODE_ALPHABET[randomInt(LOBBY_CODE_ALPHABET.length)];
   }
   return code;
+}
+
+function readTrophies(value: unknown): ValidationResult<number> {
+  if (value === undefined) return { ok: true, value: 0 };
+  if (
+    typeof value !== 'number'
+    || !Number.isInteger(value)
+    || value < 0
+    || value > MAX_TROPHIES
+  ) {
+    return fail('Invalid trophy count.');
+  }
+  return { ok: true, value };
 }
 
 function readRules(raw: Record<string, unknown>): ValidationResult<MatchRules> {
@@ -258,6 +285,8 @@ export function parseJoinRequest(
 
   const rules = readRules(raw);
   if (!rules.ok) return rules;
+  const trophies = readTrophies(raw.trophies);
+  if (!trophies.ok) return trophies;
   const loadout = readLoadout(raw);
   if (!loadout.ok) return loadout;
 
@@ -272,6 +301,7 @@ export function parseJoinRequest(
         lobbyAction: expectedAction,
         ...(suppliedCode ? { lobbyCode: suppliedCode } : {}),
         ruleset: 'classic',
+        trophies: trophies.value,
         rules: rules.value,
         loadoutTypeIds: loadout.value.map((entry) => entry.typeId),
         loadout: loadout.value
@@ -284,6 +314,7 @@ export function parseJoinRequest(
     value: {
       mode: expectedMode,
       ruleset: 'classic',
+      trophies: trophies.value,
       rules: rules.value,
       loadoutTypeIds: loadout.value.map((entry) => entry.typeId),
       loadout: loadout.value
@@ -354,6 +385,39 @@ export function parseTurnSync(payload: Uint8Array): ValidationResult<TurnSyncReq
       turn: raw.turn,
       dice,
       ...(typeof rawDiceCardKey === 'string' ? { diceCardKey: rawDiceCardKey } : {}),
+      ...(typeof rawRequestId === 'string' ? { requestId: rawRequestId } : {})
+    }
+  };
+}
+
+export function parseReverseSwap(payload: Uint8Array): ValidationResult<ReverseSwapRequest> {
+  const parsed = readJsonObject(payload);
+  if (!parsed.ok) return parsed;
+  const raw = parsed.value;
+
+  if (typeof raw.turn !== 'number' || !Number.isInteger(raw.turn) || raw.turn < 1 || raw.turn > MAX_TURN) {
+    return fail('Invalid turn number.');
+  }
+  const instanceId = typeof raw.instanceId === 'string' && INSTANCE_ID_PATTERN.test(raw.instanceId)
+    ? raw.instanceId
+    : null;
+  const targetInstanceId = typeof raw.targetInstanceId === 'string' && INSTANCE_ID_PATTERN.test(raw.targetInstanceId)
+    ? raw.targetInstanceId
+    : null;
+  if (!instanceId || !targetInstanceId) return fail('Invalid pip swap dice.');
+  if (instanceId === targetInstanceId) return fail('Choose a different die to swap with.');
+
+  const rawRequestId = raw.requestId;
+  if (rawRequestId !== undefined && (typeof rawRequestId !== 'string' || !REQUEST_ID_PATTERN.test(rawRequestId))) {
+    return fail('Invalid turn request ID.');
+  }
+
+  return {
+    ok: true,
+    value: {
+      turn: raw.turn,
+      instanceId,
+      targetInstanceId,
       ...(typeof rawRequestId === 'string' ? { requestId: rawRequestId } : {})
     }
   };

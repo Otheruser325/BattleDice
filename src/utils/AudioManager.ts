@@ -1,7 +1,25 @@
-import Phaser from 'phaser';
+import type Phaser from 'phaser';
 import { SettingsStore } from '../systems/SettingsStore';
 import { withBasePath } from './BuildEnv';
 import { SecureShuffleBag } from './RandomManager';
+
+export const SFX_REPEAT_WINDOW_MS = 60;
+const MAX_TRACKED_SFX_SIGNATURES = 64;
+
+// Pools and simultaneous multi-hit effects can fire the same clip in one tick; collapse those into a single play.
+export class SfxRepeatGate {
+  private readonly lastPlayedAt = new Map<string, number>();
+
+  constructor(private readonly windowMs = SFX_REPEAT_WINDOW_MS) {}
+
+  shouldPlay(signature: string, now: number): boolean {
+    const lastPlayedAt = this.lastPlayedAt.get(signature);
+    if (lastPlayedAt !== undefined && now - lastPlayedAt < this.windowMs) return false;
+    if (this.lastPlayedAt.size >= MAX_TRACKED_SFX_SIGNATURES) this.lastPlayedAt.clear();
+    this.lastPlayedAt.set(signature, now);
+    return true;
+  }
+}
 
 export const AUDIO_KEYS = {
   menuMusic: 'menu-music',
@@ -38,7 +56,9 @@ export const AUDIO_KEYS = {
   sniperLockOn: 'dice_sniper_skill_lockon',
   sniperShoot: 'dice_sniper_skill_shoot',
   deathWave: 'death_wave',
-  bossBerserk: 'enhanced_death_wave'
+  bossBerserk: 'enhanced_death_wave',
+  bubbleCreate: 'dice_bubble_create',
+  bubblePop: 'dice_bubble_pop'
 } as const;
 
 const MUSIC_KEYS = new Set<string>([
@@ -57,6 +77,7 @@ export class AudioManager {
   private static currentMusicDetune = 0;
   private static currentMusicMuted = false;
   private static readonly sfxBags = new Map<string, SecureShuffleBag<string>>();
+  private static readonly sfxRepeatGate = new SfxRepeatGate();
 
   static preload(scene: Phaser.Scene) {
     scene.load.audio(AUDIO_KEYS.menuMusic, withBasePath('assets/music/dice_league.mp3'));
@@ -127,7 +148,9 @@ export class AudioManager {
     scene.load.audio(AUDIO_KEYS.leonFuriousClaw, withBasePath('assets/audio/dice/dice_leon_furious_claw.ogg'));
     scene.load.audio('dice_silence_lock', withBasePath('assets/audio/dice/dice_silence_lock.ogg'));
     scene.load.audio('dice_silence_grid_lock', withBasePath('assets/audio/dice/dice_silence_grid_lock.ogg'));
-	scene.load.audio('dice_broken_skill', withBasePath('assets/audio/dice/dice_broken_skill.ogg'));
+	    scene.load.audio('dice_broken_skill', withBasePath('assets/audio/dice/dice_broken_skill.ogg'));
+    scene.load.audio(AUDIO_KEYS.bubbleCreate, withBasePath('assets/audio/dice/dice_bubble_create.ogg'));
+    scene.load.audio(AUDIO_KEYS.bubblePop, withBasePath('assets/audio/dice/dice_bubble_pop.ogg'));
 	scene.load.audio('dice_druid_bear_attack', withBasePath('assets/audio/dice/dice_druid_bear_attack.ogg'));
     for (let index = 1; index <= 7; index++) {
       const key = `dice_reverse_merge_0${index}`;
@@ -162,11 +185,13 @@ export class AudioManager {
     const candidates = typeof keys === 'string' ? [keys] : keys;
     const available = [...new Set(candidates.filter((key) => scene.cache.audio.exists(key)))];
     if (available.length === 0) return;
+    const signature = available.join('\u0000');
+    const now = typeof performance === 'undefined' ? Date.now() : performance.now();
+    if (!this.sfxRepeatGate.shouldPlay(signature, now)) return;
     if (available.length === 1) {
       scene.sound.play(available[0]!, { volume: 0.45, ...config });
       return;
     }
-    const signature = available.join('\u0000');
     let bag = this.sfxBags.get(signature);
     if (!bag) {
       if (this.sfxBags.size >= 64) this.sfxBags.clear();

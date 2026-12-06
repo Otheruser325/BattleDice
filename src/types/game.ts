@@ -24,8 +24,9 @@ export interface DiceSkillModifier extends DiceStatusEffectDurationProperties {
   attackCountIncrease?: number;
   projectileCount?: number;
   projectileCountIncrease?: number;
-  acquireTarget?: boolean;
   hasScope?: boolean;
+  scopeMarkCount?: number;
+  scopeMarkBoardOrigin?: 'player' | 'opponent' | 'both';
   scopeChance?: number;
   scopeDamage?: number;
   scopeDamageMult?: number;
@@ -97,6 +98,14 @@ export interface DiceSkillModifier extends DiceStatusEffectDurationProperties {
   distanceDamageBonusPerTile?: number;
   distanceDamageBonusRatePerTile?: number;
   bonusDamagePerStatus?: number;
+  bonusDamagePerStatusType?: 'additive' | 'multiplicative';
+  immuneToNegativeStatusEffects?: boolean;
+  consumeStatusForPermanentBoost?: boolean;
+  immuneToPositiveStatusEffects?: boolean;
+  hasHolySword?: boolean;
+  holySwordChance?: number;
+  holySwordProportionalAmount?: number;
+  holySwordProportionalType?: 'current' | 'max';
   canBeDraggedPostCombat?: boolean;
   canBeRepositioned?: boolean;
   canReversePips?: boolean;
@@ -119,10 +128,21 @@ export interface DiceSkillModifier extends DiceStatusEffectDurationProperties {
   bossDamageRatesByPip?: Record<string, number>;
   meteorCount?: number;
   meteorRandomOrientation?: boolean;
-  summonType?: DiceTypeId;
+  hasSummon?: boolean;
+  summonType?: DiceTypeId | 'Random';
   summonCount?: number;
   summonPattern?: Array<[number, number]>;
   allowSummonedDieToRoll?: boolean;
+  summonSelfTransform?: boolean;
+  combatStartTurnActivation?: number;
+  combatEndTurnActivation?: number;
+  hasBubble?: boolean;
+  bubbleCount?: number;
+  maxBubbleStacks?: number;
+  bubbleCriticalChanceIncrease?: number;
+  bubbleCriticalDamageIncrease?: number;
+  bubbleIsCastOnSelf?: boolean;
+  triggersOncePerMatch?: boolean;
   checkForAdjacentAllies?: boolean;
   checkForAdjacentFoes?: boolean;
   shield?: number;
@@ -141,6 +161,7 @@ export interface DiceSkillModifier extends DiceStatusEffectDurationProperties {
   numLocks?: number;
   teleportRange?: number;
   teleportSkillFireIndex?: number;
+  teleportToTarget?: boolean;
   isInfiltrator?: boolean;
   strikeFirst?: boolean;
   infiltrationFirstHitStatus?: DiceStatusEffect;
@@ -306,7 +327,9 @@ export interface DiceDefinition {
   baseButton?: string[];
   transformStats?: DiceTransformStats[];
   transformFlags?: string[];
+  transformIndex?: number;
   isBoss?: boolean;
+  isMinion?: boolean;
 }
 
 
@@ -333,6 +356,11 @@ export interface DiceInstanceState {
     col: number;
   };
   transformIndex?: number;
+  shieldHp?: number;
+  shieldTurns?: number;
+  bubbleStacks?: number;
+  bubbleCriticalChance?: number;
+  bubbleCriticalDamage?: number;
 }
 
 export interface MatchBattleState {

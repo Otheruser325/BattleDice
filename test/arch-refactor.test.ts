@@ -1,69 +1,14 @@
 import assert from 'node:assert/strict';
 import test, { before } from 'node:test';
-import { initializeSecureStorage } from '../src/utils/SecureStorage';
+import { installTestSecureStorage } from './helpers/secure-storage';
 import type { DiceDefinition, DiceInstanceState } from '../src/types/game';
 import { CalendarStore, LOGIN_REWARD_DAYS, LOGIN_REWARD_TOTAL_DAYS, resolveLoginRewardProgress } from '../src/systems/CalendarStore';
 import { getBossfightMenuState, saveBossfightMenuState } from '../src/systems/BossStore';
 import { getChallengeRewardClaims, hasChallengeRewardClaimed } from '../src/systems/ChallengeStore';
 import { applyClassProgression, getBossClassMultiplier, getClassMultiplier, getClassScaledSkillDescription } from '../src/systems/ClassProgression';
-import { TransformState, getTransformIndexForActiveDefinition, getTransformIndexForFlag, type TransformStateHost } from '../src/systems/TransformState';
+import { TransformState, getTransformIndexForActiveDefinition, getTransformIndexForFlag, type TransformStateHost } from '../src/systems/combat/TransformState';
 
-before(async () => {
-  const values = new Map<string, string>();
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => { values.set(key, value); },
-      removeItem: (key: string) => { values.delete(key); }
-    }
-  });
-
-  const records = new Map<string, unknown>();
-  let signingStoreCreated = false;
-  const signingStore = {
-    get: (key: string) => {
-      const request: { result?: unknown; onsuccess?: () => void; onerror?: () => void } = { result: records.get(key) };
-      queueMicrotask(() => request.onsuccess?.());
-      return request;
-    },
-    put: (value: unknown, key: string) => {
-      records.set(key, value);
-    }
-  };
-  const database = {
-    objectStoreNames: { contains: () => signingStoreCreated },
-    createObjectStore: () => {
-      signingStoreCreated = true;
-      return signingStore;
-    },
-    transaction: () => {
-      const transaction: { objectStore: () => typeof signingStore; oncomplete?: () => void; onerror?: () => void } = {
-        objectStore: () => signingStore
-      };
-      queueMicrotask(() => transaction.oncomplete?.());
-      return transaction;
-    },
-    close: () => {}
-  };
-  Object.defineProperty(globalThis, 'indexedDB', {
-    configurable: true,
-    value: {
-      open: () => {
-        const request: { result: typeof database; onupgradeneeded?: () => void; onsuccess?: () => void; onerror?: () => void } = { result: database };
-        queueMicrotask(() => {
-          request.onupgradeneeded?.();
-          request.onsuccess?.();
-        });
-        return request;
-      }
-    }
-  });
-
-  await initializeSecureStorage();
-  delete (globalThis as unknown as { localStorage?: Storage }).localStorage;
-  delete (globalThis as unknown as { indexedDB?: IDBFactory }).indexedDB;
-});
+before(installTestSecureStorage);
 
 function loginDateDaysAgo(now: Date, days: number): string {
   return new Date(now.getTime() - days * 86400000).toISOString().slice(0, 10);
@@ -453,6 +398,28 @@ test('TransformState ignores even pip rolls for an odd-pip transform', () => {
   state.reset();
   assert.equal(state.getIndex(host.die.instanceId), undefined);
   assert.equal(state.wasPipTriggered(host.die.instanceId), false);
+});
+
+test('TransformState triggers parity pip forms on bodies larger than D6', () => {
+  const definitionFor = (trigger: 'transformOnOddPip' | 'transformOnEvenPip'): DiceDefinition => ({
+    ...makeTransformDefinition(),
+    skills: [{ type: 'Passive', title: 'Temporal Shift', description: '', modifiers: { [trigger]: true } }]
+  });
+
+  const oddHost = new FakeTransformHost(definitionFor('transformOnOddPip'));
+  const oddState = new TransformState(oddHost);
+  assert.equal(oddState.tryAdvancePipTriggeredTransform(oddHost.die, 7)?.maxHealth, 120);
+  assert.equal(oddState.getIndex(oddHost.die.instanceId), 0);
+
+  const evenHost = new FakeTransformHost(definitionFor('transformOnEvenPip'));
+  const evenState = new TransformState(evenHost);
+  assert.equal(evenState.tryAdvancePipTriggeredTransform(evenHost.die, 8)?.maxHealth, 120);
+  assert.equal(evenState.getIndex(evenHost.die.instanceId), 0);
+
+  const offHost = new FakeTransformHost(definitionFor('transformOnOddPip'));
+  const offState = new TransformState(offHost);
+  assert.equal(offState.tryAdvancePipTriggeredTransform(offHost.die, 8), undefined);
+  assert.equal(offState.getIndex(offHost.die.instanceId), undefined);
 });
 
 test('TransformState applies transform recovery to damaged health', () => {

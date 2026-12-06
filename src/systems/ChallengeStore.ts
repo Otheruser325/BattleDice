@@ -4,7 +4,7 @@ import type { DiceDefinition } from '../types/game';
 import { formatCompact } from '../utils/FormatManager';
 import { readIntegrityChecked, writeIntegrityChecked } from '../utils/SecureStorage';
 import { getSeededDailyIndex, getSeededDailyRange, getTopProfileDice } from './DailyChallenges';
-import type { DungeonModifier } from './DungeonEvent';
+import type { DungeonModifier } from './dungeon/DungeonEvent';
 import { CLASSIC_GAMEMODE } from './gamemodes/Classic';
 import { COMBANITY_GAMEMODE } from './gamemodes/Combanity';
 import { DICECARD_GAMEMODE } from './gamemodes/DiceCard';

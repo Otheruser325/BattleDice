@@ -81,5 +81,7 @@ export const serverConfig = Object.freeze({
   actionLimit: readInteger('ACTION_LIMIT', 12, 1, 300),
   actionWindowMs: readInteger('ACTION_WINDOW_SECONDS', 60, 1, 3600) * 1000,
   lobbyJoinLimit: readInteger('LOBBY_JOIN_LIMIT', 8, 1, 100),
-  lobbyJoinWindowMs: readInteger('LOBBY_JOIN_WINDOW_SECONDS', 60, 1, 3600) * 1000
+  lobbyJoinWindowMs: readInteger('LOBBY_JOIN_WINDOW_SECONDS', 60, 1, 3600) * 1000,
+  localOpponent: readBoolean('LOCAL_OPPONENT', false),
+  localOpponentDelayMs: readInteger('LOCAL_OPPONENT_DELAY_MS', 700, 0, 30_000)
 });

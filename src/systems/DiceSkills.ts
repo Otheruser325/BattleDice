@@ -1,6 +1,10 @@
 import { DICE_STATUS_EFFECT_POOL, type DiceDefinition, type DiceInstanceState, type DiceSkillDefinition, type DiceSkillModifier, type DiceSkillType, type DiceStatusEffect, type DiceStatusEffectDurationEffect, type DiceStatusEffectDurationKey, type DiceStatusEffectDurationProperties, type DiceTargetingMode } from '../types/game';
-import { getBoardSideCombatDistance } from './CombatRange';
+import { getBoardSideCombatDistance } from './combat/CombatRange.ts';
 import { secureRandomBetween } from '../utils/RandomManager';
+import { addScopeStack, resolveScopeShotDamage, resolveScopeVolleyDamage, type ScopeShotDamageInput } from '../../server/src/shared/combatContracts';
+
+export { addScopeStack, resolveScopeShotDamage, resolveScopeVolleyDamage };
+export type { ScopeShotDamageInput };
 
 const STATUS_EFFECTS: DiceStatusEffect[] = [...DICE_STATUS_EFFECT_POOL];
 const STATUS_DURATION_TYPES: DiceStatusEffectDurationEffect[] = [...DICE_STATUS_EFFECT_POOL];
@@ -71,6 +75,14 @@ export interface DiceSkillRuntimeMeta extends DiceStatusEffectDurationProperties
   distanceDamageBonusPerTile?: number;
   distanceDamageBonusRatePerTile?: number;
   bonusDamagePerStatus?: number;
+  bonusDamagePerStatusType?: 'additive' | 'multiplicative';
+  immuneToNegativeStatusEffects?: boolean;
+  consumeStatusForPermanentBoost?: boolean;
+  immuneToPositiveStatusEffects?: boolean;
+  hasHolySword?: boolean;
+  holySwordChance?: number;
+  holySwordProportionalAmount?: number;
+  holySwordProportionalType?: 'current' | 'max';
   canBeDraggedPostCombat?: boolean;
   canBeRepositioned?: boolean;
   canReversePips?: boolean;
@@ -92,10 +104,21 @@ export interface DiceSkillRuntimeMeta extends DiceStatusEffectDurationProperties
   meteorCount?: number;
   hasMeteor?: boolean;
   meteorRandomOrientation?: boolean;
+  hasSummon?: boolean;
   summonType?: string;
   summonCount?: number;
   summonPattern?: Array<[number, number]>;
   allowSummonedDieToRoll?: boolean;
+  summonSelfTransform?: boolean;
+  combatStartTurnActivation?: number;
+  combatEndTurnActivation?: number;
+  hasBubble?: boolean;
+  bubbleCount?: number;
+  maxBubbleStacks?: number;
+  bubbleCriticalChanceIncrease?: number;
+  bubbleCriticalDamageIncrease?: number;
+  bubbleIsCastOnSelf?: boolean;
+  triggersOncePerMatch?: boolean;
   meteorPoolType?: string;
   meteorPoolPattern?: Array<[number, number]>;
   meteorPoolDuration?: number;
@@ -126,6 +149,7 @@ export interface DiceSkillRuntimeMeta extends DiceStatusEffectDurationProperties
   numLocks?: number;
   teleportRange?: number;
   teleportSkillFireIndex?: number;
+  teleportToTarget?: boolean;
   isInfiltrator?: boolean;
   strikeFirst?: boolean;
   infiltrationFirstHitStatus?: DiceStatusEffect;
@@ -133,8 +157,9 @@ export interface DiceSkillRuntimeMeta extends DiceStatusEffectDurationProperties
   attackCountIncrease?: number;
   projectileCount?: number;
   projectileCountIncrease?: number;
-  acquireTarget?: boolean;
   hasScope?: boolean;
+  scopeMarkCount?: number;
+  scopeMarkBoardOrigin?: 'player' | 'opponent' | 'both';
   scopeChance?: number;
   scopeDamage?: number;
   scopeDamageMult?: number;
@@ -214,6 +239,69 @@ export interface DiceSkillRuntimeMeta extends DiceStatusEffectDurationProperties
   revengeHits?: number;
   revengeDamage?: number;
   revengeRange?: number;
+}
+
+export interface SkillHookFlags {
+  hasSplash: boolean;
+  hasHeatwave: boolean;
+  hasChain: boolean;
+  hasRevive: boolean;
+  hasMeteor: boolean;
+  hasBeam: boolean;
+  hasPierce: boolean;
+  hasHammer: boolean;
+  hasLock: boolean;
+  hasScope: boolean;
+  hasGrowth: boolean;
+  hasCardOrbit: boolean;
+  hasPlague: boolean;
+  hasNuclear: boolean;
+  hasRicochet: boolean;
+  hasRevenge: boolean;
+  hasSummon: boolean;
+  hasBubble: boolean;
+  hasHolySword: boolean;
+}
+
+export type SkillHookSource = Partial<Record<keyof SkillHookFlags, boolean>>;
+
+const SKILL_HOOK_FLAG_DEFAULTS = {
+  hasSplash: false, hasHeatwave: false, hasChain: false, hasRevive: false,
+  hasMeteor: false, hasBeam: false, hasPierce: false, hasHammer: false,
+  hasLock: false, hasScope: false, hasGrowth: false, hasCardOrbit: false,
+  hasPlague: false, hasNuclear: false, hasRicochet: false, hasRevenge: false,
+  hasSummon: false, hasBubble: false, hasHolySword: false
+} satisfies SkillHookFlags;
+
+export const SKILL_HOOK_FLAG_KEYS = Object.keys(SKILL_HOOK_FLAG_DEFAULTS) as ReadonlyArray<keyof SkillHookFlags>;
+
+export function getEnabledSkillHookNames(meta: SkillHookSource | undefined): Array<keyof SkillHookFlags> {
+  const flags = resolveSkillHookFlags(meta);
+  return SKILL_HOOK_FLAG_KEYS.filter((key) => flags[key]);
+}
+
+export function resolveSkillHookFlags(meta: SkillHookSource | undefined): SkillHookFlags {
+  return {
+    hasSplash: meta?.hasSplash === true,
+    hasHeatwave: meta?.hasHeatwave === true,
+    hasChain: meta?.hasChain === true,
+    hasRevive: meta?.hasRevive === true,
+    hasMeteor: meta?.hasMeteor === true,
+    hasBeam: meta?.hasBeam === true,
+    hasPierce: meta?.hasPierce === true,
+    hasHammer: meta?.hasHammer === true,
+    hasLock: meta?.hasLock === true,
+    hasScope: meta?.hasScope === true,
+    hasGrowth: meta?.hasGrowth === true,
+    hasCardOrbit: meta?.hasCardOrbit === true,
+    hasPlague: meta?.hasPlague === true,
+    hasNuclear: meta?.hasNuclear === true,
+    hasRicochet: meta?.hasRicochet === true,
+    hasRevenge: meta?.hasRevenge === true,
+    hasSummon: meta?.hasSummon === true,
+    hasBubble: meta?.hasBubble === true,
+    hasHolySword: meta?.hasHolySword === true
+  };
 }
 
 const VALID_SKILL_TYPES: readonly DiceSkillType[] = [
@@ -372,7 +460,7 @@ function getPipRequirement(definition: DiceDefinition, transformIndex: number): 
 
 export function getPipTriggeredTransformIndex(definition: DiceDefinition, pips: number, currentIndex = -1): number | undefined {
   const available = getAvailableTransformIndices(definition);
-  if (available.length === 0 || pips < 1 || pips > 6) return undefined;
+  if (available.length === 0 || pips < 1) return undefined;
   const nextIndex = currentIndex < 0 ? available[0] : available.find((index) => index > currentIndex);
   if (nextIndex === undefined) return undefined;
   const requirements = getPipRequirements(definition);
@@ -429,38 +517,13 @@ export function resolvePipScaledDamage(
   return Math.max(1, Math.ceil(baseDamage * effectiveRate));
 }
 
-export interface ScopeShotDamageInput {
-  basicDamage: number;
-  scopeDamage?: number;
-  scopeDamageMult?: number;
-  scopeDamageIncreasePerStack?: number;
-  scopeStacks?: number;
-}
-
-export function resolveScopeShotDamage(input: ScopeShotDamageInput): number {
-  const basicDamage = Number.isFinite(input.basicDamage) ? Math.max(1, input.basicDamage) : 1;
-  const fixedDamage = typeof input.scopeDamage === 'number' && Number.isFinite(input.scopeDamage) && input.scopeDamage > 0
-    ? input.scopeDamage
-    : undefined;
-  const multiplier = input.scopeDamageMult === undefined
-    ? 10
-    : typeof input.scopeDamageMult === 'number' && Number.isFinite(input.scopeDamageMult) && input.scopeDamageMult > 0
-      ? input.scopeDamageMult
-      : 1;
-  const baseDamage = fixedDamage ?? basicDamage * multiplier;
-  const perStack = typeof input.scopeDamageIncreasePerStack === 'number' && Number.isFinite(input.scopeDamageIncreasePerStack)
-    ? Math.max(0, input.scopeDamageIncreasePerStack)
-    : 0;
-  const stacks = typeof input.scopeStacks === 'number' && Number.isFinite(input.scopeStacks)
-    ? Math.max(0, Math.floor(input.scopeStacks))
-    : 0;
-  return Math.max(1, Math.floor(baseDamage * (1 + stacks * perStack)));
-}
-
-export function addScopeStack(currentStacks: number, maxStacks?: number): number {
-  const current = Number.isFinite(currentStacks) ? Math.max(0, Math.floor(currentStacks)) : 0;
-  if (typeof maxStacks !== 'number' || !Number.isFinite(maxStacks)) return current + 1;
-  return Math.min(Math.max(0, Math.floor(maxStacks)), current + 1);
+export function resolveNuclearStrikeDamage(
+  baseDamage: number,
+  diceCardMultiplier: number,
+  combanityMultiplier: number
+): number {
+  const cardScaled = Math.max(1, Math.floor(baseDamage * diceCardMultiplier));
+  return Math.max(1, Math.floor(cardScaled * combanityMultiplier));
 }
 
 export function getSkillLockClass(skill: DiceSkillDefinition | undefined | null): number | undefined {
@@ -524,14 +587,14 @@ export function getNuclearAreaDimensions(value: number[] | string | undefined): 
   return { rows: 3, cols: 3 };
 }
 
-// A skill that declares a skillRangeThreshold gates every modifier it carries behind that proximity.
+// A skill that declares a skillRangeThreshold gates its target-dependent modifiers behind that proximity.
 // The gate is evaluated per triggering skill so a whole-die meta lookup cannot leak an in-range bonus
-// (Leon's critical chance) outside the range the skill's own text promises.
+// (Leon's critical chance) outside the range the skill's own text promises. `rapidFireIncrease` is a
+// whole-die shot count resolved at cast/trigger time, so it stays outside this gate; see AGENTS.md.
 const RANGE_THRESHOLD_KEYS: Array<keyof DiceSkillRuntimeMeta> = [
   'attackCount',
   'projectileCount',
   'rapidFireCount',
-  'rapidFireIncrease',
   'attackCountIncrease',
   'projectileCountIncrease',
   'criticalChanceIncrease',
@@ -574,18 +637,34 @@ export function resolveSkillExtraAttacks(meta: DiceSkillRuntimeMeta): { allyBonu
   return { allyBonus, foeBonus, grantsToAlly, grantsToFoe };
 }
 
+export function resolveRapidFireIncrease(
+  definition: DiceDefinition | undefined,
+  classLevel: number,
+  activeSkillIndex?: number
+): number {
+  return Math.max(0, Math.floor(getValidSkillDefinitions(definition).reduce((total, skill, index) => {
+    if (skill.type === 'CombatStart' || skill.type === 'CombatEnd') return total;
+    if (activeSkillIndex !== undefined && skill.type === 'Active' && index !== activeSkillIndex) return total;
+    const lockClass = getSkillLockClass(skill);
+    if (lockClass !== undefined && classLevel < lockClass) return total;
+    const value = skill.modifiers?.rapidFireIncrease;
+    return total + (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
+  }, 0)));
+}
+
 export function getRuntimeSkillMeta(definition: DiceDefinition | undefined, activeSkillIndex?: number, includePhaseHooks = false): DiceSkillRuntimeMeta {
   const validDefinition = getValidDefinition(definition);
+  const originalSkills = validDefinition.skills;
   const skills = includePhaseHooks
-    ? validDefinition.skills
-    : validDefinition.skills.filter((skill) => skill.type !== 'CombatStart' && skill.type !== 'CombatEnd');
+    ? originalSkills
+    : originalSkills.filter((skill) => skill.type !== 'CombatStart' && skill.type !== 'CombatEnd');
   const primary = skills.find((skill) => skill.adjacencyBlocked !== true) ?? skills[0];
   const modifiers = primary?.modifiers;
   const skillOfType = (type: DiceSkillType) => skills.find((skill) => skill.type === type && skill.adjacencyBlocked !== true)
     ?? skills.find((skill) => skill.type === type);
-  const selectedActiveSkill = activeSkillIndex === undefined || skills[activeSkillIndex]?.type !== 'Active'
+  const selectedActiveSkill = activeSkillIndex === undefined || originalSkills[activeSkillIndex]?.type !== 'Active'
     ? undefined
-    : skills[activeSkillIndex];
+    : originalSkills[activeSkillIndex];
   const activeSkill = selectedActiveSkill ?? skillOfType('Active');
   const activeModifiers = activeSkill?.modifiers;
   const onKillSkill = skillOfType('OnKill');
@@ -597,7 +676,7 @@ export function getRuntimeSkillMeta(definition: DiceDefinition | undefined, acti
   const onTransformedSkill = skillOfType('OnTransformed');
   const onTransformedModifiers = onTransformedSkill?.modifiers;
   const runtimeSkills = selectedActiveSkill
-    ? skills.filter((skill, index) => skill.type !== 'Active' || index === activeSkillIndex)
+    ? skills.filter((skill) => skill.type !== 'Active' || skill === selectedActiveSkill)
     : skills;
   const allModifiers = runtimeSkills.map((skill) => skill.modifiers).filter((modifier): modifier is NonNullable<typeof modifier> => Boolean(modifier));
   const passiveModifiers = runtimeSkills
@@ -631,7 +710,6 @@ export function getRuntimeSkillMeta(definition: DiceDefinition | undefined, acti
   const cardOrbitDamageRate = typeof rawCardOrbitDamageRate === 'number' && Number.isFinite(rawCardOrbitDamageRate)
     ? Math.max(0, rawCardOrbitDamageRate)
     : 0;
-  const acquireTarget = passiveModifiers.some((modifier) => (modifier as { acquireTarget?: boolean }).acquireTarget === true);
   const scopeModifier = passiveModifiers.find((modifier) => (modifier as { hasScope?: boolean }).hasScope === true);
   const hasScope = scopeModifier !== undefined;
   const rateValue = (key: 'scopeChance' | 'scopeDamage' | 'scopeDamageMult' | 'scopeDamageIncreasePerStack' | 'maxScopeStacks') => {
@@ -639,6 +717,14 @@ export function getRuntimeSkillMeta(definition: DiceDefinition | undefined, acti
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
   };
   const scopeChance = hasScope ? Math.max(0, Math.min(1, rateValue('scopeChance') ?? 1)) : 0;
+  const scopeMarkCountValue = scopeModifier ? (scopeModifier as { scopeMarkCount?: number }).scopeMarkCount : undefined;
+  const scopeMarkCount = hasScope && typeof scopeMarkCountValue === 'number' && Number.isFinite(scopeMarkCountValue)
+    ? Math.max(0, Math.floor(scopeMarkCountValue))
+    : undefined;
+  const scopeMarkBoardOriginValue = scopeModifier ? (scopeModifier as { scopeMarkBoardOrigin?: unknown }).scopeMarkBoardOrigin : undefined;
+  const scopeMarkBoardOrigin = hasScope && (scopeMarkBoardOriginValue === 'player' || scopeMarkBoardOriginValue === 'opponent' || scopeMarkBoardOriginValue === 'both')
+    ? scopeMarkBoardOriginValue
+    : undefined;
   const scopeDamage = (() => {
     const value = rateValue('scopeDamage');
     return value !== undefined && value > 0 ? value : undefined;
@@ -830,6 +916,33 @@ export function getRuntimeSkillMeta(definition: DiceDefinition | undefined, acti
   const missingHealModifier = allModifiers.find((modifier) =>
     (modifier as { missingHealRate?: number }).missingHealRate !== undefined
   ) ?? modifiers;
+  const holySwordModifier = allModifiers.find((modifier) =>
+    (modifier as { hasHolySword?: boolean }).hasHolySword === true
+  );
+  const hasHolySword = holySwordModifier !== undefined;
+  const holySwordChance = hasHolySword
+    ? Math.max(0, Math.min(1, Number.isFinite(holySwordModifier?.holySwordChance) ? holySwordModifier!.holySwordChance! : 0))
+    : undefined;
+  const holySwordProportionalAmount = hasHolySword
+    ? Math.max(0, Number.isFinite(holySwordModifier?.holySwordProportionalAmount) ? holySwordModifier!.holySwordProportionalAmount! : 0)
+    : undefined;
+  const holySwordProportionalType: 'current' | 'max' | undefined = hasHolySword
+    ? (holySwordModifier?.holySwordProportionalType === 'max' ? 'max' : 'current')
+    : undefined;
+  const statusAbsorptionModifier = allModifiers.find((modifier) =>
+    (modifier as { immuneToNegativeStatusEffects?: boolean }).immuneToNegativeStatusEffects === true
+  );
+  const rawStatusBonusType = (statusAbsorptionModifier as { bonusDamagePerStatusType?: unknown } | undefined)?.bonusDamagePerStatusType;
+  const bonusDamagePerStatusType: 'additive' | 'multiplicative' | undefined = statusAbsorptionModifier
+    ? (rawStatusBonusType === 'multiplicative' ? 'multiplicative' : 'additive')
+    : undefined;
+  const immuneToNegativeStatusEffects = (statusAbsorptionModifier as { immuneToNegativeStatusEffects?: boolean } | undefined)?.immuneToNegativeStatusEffects === true;
+  const consumeStatusForPermanentBoost = allModifiers.some((modifier) =>
+    (modifier as { consumeStatusForPermanentBoost?: boolean }).consumeStatusForPermanentBoost === true
+  );
+  const immuneToPositiveStatusEffects = allModifiers.some((modifier) =>
+    (modifier as { immuneToPositiveStatusEffects?: boolean }).immuneToPositiveStatusEffects === true
+  );
 
   const transformFlags = Array.isArray(validDefinition.transformFlags)
     ? validDefinition.transformFlags.filter((flag): flag is string => typeof flag === 'string')
@@ -890,8 +1003,9 @@ export function getRuntimeSkillMeta(definition: DiceDefinition | undefined, acti
     attackCountIncrease: maxAttackCountIncrease,
     projectileCount: passiveProjectileCount,
     projectileCountIncrease: maxProjectileCountIncrease,
-    acquireTarget,
     hasScope,
+    scopeMarkCount,
+    scopeMarkBoardOrigin,
     scopeChance,
     scopeDamage,
     scopeDamageMult,
@@ -936,7 +1050,15 @@ export function getRuntimeSkillMeta(definition: DiceDefinition | undefined, acti
     skillDamageRatesByPip: (activeModifiers as { skillDamageRatesByPip?: Record<string, number> } | undefined)?.skillDamageRatesByPip ?? skillDamageRatesByPip,
     distanceDamageBonusPerTile: (damageModifiers as { distanceDamageBonusPerTile?: number } | undefined)?.distanceDamageBonusPerTile,
     distanceDamageBonusRatePerTile: (damageModifiers as { distanceDamageBonusRatePerTile?: number } | undefined)?.distanceDamageBonusRatePerTile,
-    bonusDamagePerStatus: (modifiers as { bonusDamagePerStatus?: number } | undefined)?.bonusDamagePerStatus,
+    bonusDamagePerStatus: (modifiers as { bonusDamagePerStatus?: number } | undefined)?.    bonusDamagePerStatus,
+    bonusDamagePerStatusType,
+    immuneToNegativeStatusEffects,
+    consumeStatusForPermanentBoost,
+    immuneToPositiveStatusEffects,
+    hasHolySword,
+    holySwordChance,
+    holySwordProportionalAmount,
+    holySwordProportionalType,
     canBeDraggedPostCombat: Boolean((modifiers as { canBeDraggedPostCombat?: boolean } | undefined)?.canBeDraggedPostCombat === true),
     canBeRepositioned: Boolean((modifiers as { canBeRepositioned?: boolean } | undefined)?.canBeRepositioned === true),
     canReversePips: Boolean((modifiers as { canReversePips?: boolean } | undefined)?.canReversePips === true),
@@ -1005,6 +1127,7 @@ export function getRuntimeSkillMeta(definition: DiceDefinition | undefined, acti
     hasLock,
     lockRange,
     teleportRange: (modifiers as { teleportRange?: number } | undefined)?.teleportRange,
+    teleportToTarget: Boolean((modifiers as { teleportToTarget?: boolean } | undefined)?.teleportToTarget === true),
     teleportSkillFireIndex: (() => {
       const value = (modifiers as { teleportSkillFireIndex?: unknown } | undefined)?.teleportSkillFireIndex;
       return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
@@ -1072,10 +1195,41 @@ export function getRuntimeSkillMeta(definition: DiceDefinition | undefined, acti
     evenPipSiphonRate: Number.isFinite(evenSiphonRate) ? evenSiphonRate : undefined,
     evenPipDamageRate: Number.isFinite(evenDamageRate) ? evenDamageRate : undefined,
     oddPipDamageRate: Number.isFinite(oddDamageRate) ? oddDamageRate : undefined,
+    hasSummon: Boolean((summonModifier as { summonType?: string } | undefined)?.summonType),
     summonType: (summonModifier as { summonType?: string } | undefined)?.summonType,
     summonCount: (summonModifier as { summonCount?: number } | undefined)?.summonCount,
     summonPattern: (summonModifier as { summonPattern?: Array<[number, number]> } | undefined)?.summonPattern,
     allowSummonedDieToRoll: Boolean((summonModifier as { allowSummonedDieToRoll?: boolean } | undefined)?.allowSummonedDieToRoll),
+    summonSelfTransform: Boolean((summonModifier as { summonSelfTransform?: boolean } | undefined)?.summonSelfTransform),
+    combatStartTurnActivation: allModifiers
+      .map((modifier) => (modifier as { combatStartTurnActivation?: number }).combatStartTurnActivation)
+      .find((value): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0),
+    combatEndTurnActivation: allModifiers
+      .map((modifier) => (modifier as { combatEndTurnActivation?: number }).combatEndTurnActivation)
+      .find((value): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0),
+    hasBubble: allModifiers.some((modifier) => (modifier as { hasBubble?: boolean }).hasBubble === true),
+    bubbleCount: (() => {
+      const values = allModifiers
+        .map((modifier) => (modifier as { bubbleCount?: number }).bubbleCount)
+        .filter((candidate): candidate is number => typeof candidate === 'number' && Number.isFinite(candidate) && candidate >= 0);
+      const value = values.find((candidate) => candidate > 0) ?? values[0];
+      return value === undefined ? undefined : Math.max(0, Math.floor(value));
+    })(),
+    maxBubbleStacks: (() => {
+      const values = allModifiers
+        .map((modifier) => (modifier as { maxBubbleStacks?: number }).maxBubbleStacks)
+        .filter((candidate): candidate is number => typeof candidate === 'number' && Number.isFinite(candidate) && candidate >= 0);
+      const value = values.find((candidate) => candidate > 0) ?? values[0];
+      return value === undefined ? undefined : Math.max(0, Math.floor(value));
+    })(),
+    bubbleCriticalChanceIncrease: allModifiers
+      .map((modifier) => (modifier as { bubbleCriticalChanceIncrease?: number }).bubbleCriticalChanceIncrease)
+      .find((value): value is number => typeof value === 'number' && Number.isFinite(value)),
+    bubbleCriticalDamageIncrease: allModifiers
+      .map((modifier) => (modifier as { bubbleCriticalDamageIncrease?: number }).bubbleCriticalDamageIncrease)
+      .find((value): value is number => typeof value === 'number' && Number.isFinite(value)),
+    bubbleIsCastOnSelf: allModifiers.some((modifier) => (modifier as { bubbleIsCastOnSelf?: boolean }).bubbleIsCastOnSelf === true),
+    triggersOncePerMatch: allModifiers.some((modifier) => (modifier as { triggersOncePerMatch?: boolean }).triggersOncePerMatch === true),
     manaGain: (activeModifiers as { manaGain?: number } | undefined)?.manaGain ?? (modifiers as { manaGain?: number } | undefined)?.manaGain,
     allyManaGain: (activeModifiers as { allyManaGain?: number } | undefined)?.allyManaGain ?? (modifiers as { allyManaGain?: number } | undefined)?.allyManaGain,
     manaGainRadius: resolveRadiusValue((activeModifiers as { manaGainRadius?: unknown } | undefined)?.manaGainRadius ?? (modifiers as { manaGainRadius?: unknown } | undefined)?.manaGainRadius),

@@ -1,0 +1,43 @@
+{
+  "typeId": "Bubble",
+  "title": "Bubble Dice",
+  "attack": 24,
+  "health": 700,
+  "range": 5,
+  "rarity": "Legendary",
+  "skills": [
+    {
+      "type": "Passive",
+      "title": "Self-Bubbling",
+      "description": "{diceDefinitions[Bubble].title} always starts with a protective bubble in the match.",
+      "modifiers": {
+        "hasBubble": true,
+		"bubbleCount": 1,
+		"maxBubbleStacks": 1,
+		"bubbleCriticalChanceIncrease": 0.1,
+		"bubbleCriticalDamageIncrease": 0.0,
+		"bubbleIsCastOnSelf": true,
+		"triggersOncePerMatch": true,
+        "skillSfx": "dice_bubble_create"
+      }
+    },
+	{
+      "type": "Active",
+      "title": "Bubble Shield",
+      "description": "{diceDefinitions[Bubble].title} casts a protective bubble on a random ally, blocking negative status effects once until popped. While bubbled, allies gain +{bubbleCriticalChanceIncrease} critical chance.",
+	  "manaNeeded": 9,
+      "modifiers": {
+        "hasBubble": true,
+		"bubbleCount": 1,
+		"maxBubbleStacks": 1,
+		"bubbleCriticalChanceIncrease": 0.1,
+		"bubbleCriticalDamageIncrease": 0.0,
+		"skillTargeting": "Random",
+		"onlyTargetsAllies": true,
+        "skillSfx": "dice_bubble_create"
+      }
+    }
+  ],
+  "accent": "#a7b0bd",
+  "targetingMode": "Nearest"
+}

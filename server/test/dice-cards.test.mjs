@@ -379,6 +379,12 @@ test('PvP Dice Card draft runs end-to-end through matchmaking and turn sync', ()
     const secondDraft = latestTurn(sent, 'actor-2');
     assert.equal(firstDraft.status, 'resolved');
     assert.equal(firstDraft.turn, 2);
+    assert.equal(firstDraft.presentation?.version, 1);
+    assert.equal(firstDraft.presentation?.turn, 1);
+    assert.ok(firstDraft.presentation?.startState?.dice?.length > 0);
+    assert.equal(firstDraft.presentation?.beats[0]?.id, '1:1');
+    assert.ok(firstDraft.presentation?.beats.some((beat) => beat.kind === 'round'));
+    assert.ok(Array.isArray(firstDraft.events));
     assert.equal(firstDraft.diceCardPicksUsed, 0);
     assert.equal(firstDraft.diceCardOffer.length, 3);
     assert.equal(secondDraft.diceCardOffer.length, 3);

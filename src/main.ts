@@ -4,7 +4,9 @@ import { MenuScene } from './scenes/MenuScene';
 import { SettingsScene } from './scenes/SettingsScene';
 import { ShopScene } from './scenes/ShopScene';
 import { DiceScene } from './scenes/DiceScene';
+import { BattleScene } from './scenes/BattleScene';
 import { ArenaScene } from './scenes/ArenaScene';
+import { TrophyScene } from './scenes/TrophyScene';
 import { CasinoScene } from './scenes/CasinoScene';
 import { AchievementsScene } from './scenes/AchievementsScene';
 import { AchievementPopupScene } from './scenes/AchievementPopupScene';
@@ -25,7 +27,9 @@ const config: Phaser.Types.Core.GameConfig = {
     BootScene,
     ShopScene,
     DiceScene,
+    BattleScene,
     ArenaScene,
+    TrophyScene,
     CasinoScene,
     AchievementsScene,
     ...(ENABLE_DEV_MENU ? [DevScene] : []),

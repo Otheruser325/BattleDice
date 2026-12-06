@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { DebugManager } from '../utils/DebugManager';
 import { PALETTE, drawPanel } from '../ui/theme';
 import { SCENE_KEYS } from './sceneKeys';
-import { CasinoProgressStore } from '../systems/CasinoProgressStore';
+import { CasinoProgressStore } from '../systems/casino/CasinoProgressStore';
 import { AlertManager } from '../utils/AlertManager';
 import {
   getDiamonds,

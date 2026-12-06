@@ -4,6 +4,7 @@ import {
   normalizeLobbyCode,
   normalizePlayerName,
   parseJoinRequest,
+  parseReverseSwap,
   parseTurnSync
 } from '../dist/protocol.js';
 
@@ -37,6 +38,20 @@ test('accepts a valid matchmaking request', () => {
   assert.equal(result.value.rules.turnLimit, 10);
   assert.equal(result.value.loadout.length, 5);
   assert.equal(result.value.loadout[0].classLevel, 5);
+});
+
+test('accepts and validates a client trophy count', () => {
+  const accepted = parseJoinRequest(payload({ ...join, trophies: 321 }), 'matchmaking');
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.value.trophies, 321);
+
+  const missing = parseJoinRequest(payload(join), 'matchmaking');
+  assert.equal(missing.ok, true);
+  assert.equal(missing.value.trophies, 0);
+
+  for (const trophies of [-1, 1.5, '321', null]) {
+    assert.equal(parseJoinRequest(payload({ ...join, trophies }), 'matchmaking').ok, false);
+  }
 });
 
 test('ignores a client-supplied player name', () => {
@@ -146,6 +161,29 @@ test('accepts a Dice Card selection on the turn envelope and rejects malformed k
     dice: [{ ownerId: 'player', instanceId: 'a-1', typeId: 'Fire', gridPosition: { row: 0, col: 0 } }],
     diceCardKey: 42
   })).ok, false);
+});
+
+test('accepts a valid Reverse pip swap and rejects malformed or self swaps', () => {
+  const accepted = parseReverseSwap(payload({
+    turn: 2,
+    instanceId: 'a-1',
+    targetInstanceId: 'a-2',
+    requestId: 'req_abc12345'
+  }));
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.value.turn, 2);
+  assert.equal(accepted.value.instanceId, 'a-1');
+  assert.equal(accepted.value.targetInstanceId, 'a-2');
+  assert.equal(accepted.value.requestId, 'req_abc12345');
+
+  for (const invalid of [
+    { turn: 0, instanceId: 'a-1', targetInstanceId: 'a-2' },
+    { turn: 2, instanceId: 'a-1', targetInstanceId: 'a-1' },
+    { turn: 2, instanceId: 'a-1' },
+    { turn: 2, instanceId: 'a-1', targetInstanceId: 'a-2', requestId: 'short' }
+  ]) {
+    assert.equal(parseReverseSwap(payload(invalid)).ok, false);
+  }
 });
 
 test('rejects turn submissions for the opponent or without an instance id', () => {

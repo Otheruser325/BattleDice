@@ -3,6 +3,29 @@ export interface ActiveManaSlot {
   manaNeeded: number;
 }
 
+export function clampActiveMana(current: number, manaNeeded: number): number {
+  return Math.min(Math.max(0, Math.floor(current)), Math.max(1, Math.floor(manaNeeded)));
+}
+
+export function clampActiveManaToSlots(
+  slots: readonly ActiveManaSlot[],
+  current: ReadonlyMap<string, number>
+): Map<string, number> {
+  const next = new Map(current);
+  for (const slot of slots) {
+    const value = next.get(slot.key);
+    if (value !== undefined) next.set(slot.key, clampActiveMana(value, slot.manaNeeded));
+  }
+  return next;
+}
+
+export function resolveActiveManaAggregate(
+  slots: readonly ActiveManaSlot[],
+  current: ReadonlyMap<string, number>
+): number {
+  return Math.max(0, ...slots.map((slot) => current.get(slot.key) ?? 0));
+}
+
 export interface ManaChargeDetail {
   title: string;
   amount: number;

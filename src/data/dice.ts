@@ -1,6 +1,6 @@
 import type Phaser from 'phaser';
 import type { DiceDefinition, DiceRarity, DiceTalentDefinition, DiceTypeId, DiceFlags } from '../types/game';
-import type { ChestType } from '../systems/CasinoComboTypes';
+import type { ChestType } from '../systems/casino/CasinoComboTypes';
 import { AchievementStore } from '../systems/AchievementStore';
 import { withBasePath } from '../utils/BuildEnv';
 import { formatPercent } from '../utils/FormatManager';

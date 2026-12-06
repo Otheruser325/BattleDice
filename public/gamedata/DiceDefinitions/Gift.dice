@@ -1,0 +1,27 @@
+{
+  "typeId": "Gift",
+  "title": "Gift Dice",
+  "attack": 12,
+  "health": 600,
+  "range": 3,
+  "rarity": "Epic",
+  "skills": [
+    {
+      "type": "CombatStart",
+      "title": "Surprise For You",
+      "description": "After the next 5 turns of presence, {diceDefinitions[Gift].title} will turn itself into two random dice other than itself.",
+      "modifiers": {
+	    "combatStartTurnActivation": 5,
+        "hasSummon": true,
+		"summonType": "Random",
+        "summonCount": 2,
+        "summonPattern": [[0, 1], [0, -1], [1, 0], [-1, 0]],
+		"summonSelfTransform": true,
+        "allowSummonedDieToRoll": true,
+        "skillSfx": "dice_light_skill"
+      }
+    }
+  ],
+  "accent": "#f9e27d",
+  "targetingMode": "Nearest"
+}

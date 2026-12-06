@@ -29,7 +29,7 @@ import type { DiceDefinition, DiceSkillDefinition, DiceTalentDefinition } from '
 import { SettingsStore } from '../systems/SettingsStore';
 import { applyDiceTalent, getTalentClassNeeded } from '../systems/DiceTalents';
 import { getEquippedTalentIndex, getTalentByIndex, getUnobtainableTalentReason, isTalentComingSoon, isTalentOwned, setEquippedTalentIndex } from '../data/dice';
-import { isSkillListComingSoon, mergeSkillsByIndex } from '../systems/SkillOverlay';
+import { isSkillListComingSoon, mergeSkillsByIndex } from '../systems/combat/skills/SkillOverlay';
 import { formatCompact } from '../utils/FormatManager';
 
 function formatSkillType(type: string | undefined): string {
@@ -65,9 +65,7 @@ function getTalentDescriptionDefinition(definition: DiceDefinition, talent: Dice
 }
 
 function resolveTransformIndex(definition: DiceDefinition, transformIndex?: number): number | undefined {
-  if (transformIndex !== undefined) return transformIndex;
-  const activeIndex = definition.transformStats?.findIndex((stats) => stats.title && stats.title === definition.title) ?? -1;
-  return activeIndex >= 0 ? activeIndex : undefined;
+  return transformIndex ?? definition.transformIndex;
 }
 
 function getFormSkills(definition: DiceDefinition, transformIndex?: number): DiceSkillDefinition[] {
@@ -103,8 +101,7 @@ export function formatSkillInfo(definition: DiceDefinition, locked = false, skil
     ? buildDescriptionContext(scene, definition, classLevel)
     : undefined;
   return visibleSkills.map(({ skill }, visibleIndex) => {
-    const sourceSkill = sourceSkills.find((candidate) => candidate.title === skill.title && candidate.type === skill.type)
-      ?? sourceSkills[visibleIndex];
+    const sourceSkill = sourceSkills[visibleIndex];
     return formatSkillEntry(skill, visibleIndex, visibleSkills.length, {
       ...definition,
       skills: definition.skills
@@ -135,8 +132,7 @@ export function getDiceAlternateFormLabel(die: DiceDefinition, formIndexOrShowAl
 }
 
 export function getDiceBaseTitle(die: DiceDefinition): string {
-  const transformTitles = new Set((die.transformStats ?? []).map((stats) => stats.title).filter((title): title is string => Boolean(title)));
-  return transformTitles.has(die.title) ? (die.baseButton?.[0]?.replace(/^View\s+/i, '') ?? die.typeId) : die.title;
+  return die.transformIndex === undefined ? die.title : (die.baseButton?.[0]?.replace(/^View\s+/i, '') ?? die.typeId);
 }
 
 export function getDiceModalDisplayDefinition(die: DiceDefinition, classLevel: number, formIndexOrShowAlternate: number | boolean): DiceDefinition {

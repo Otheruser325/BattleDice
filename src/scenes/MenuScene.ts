@@ -31,14 +31,15 @@ export class MenuScene extends Phaser.Scene {
     this.debug.log('Menu scene created.');
     AudioManager.playMusic(this, 'menu-music');
 
-    this.add.image(width / 2, height / 2, 'menu-bg')
+    const backdrop = this.add.container(0, 0);
+    const backdropImage = this.add.image(width / 2, height / 2, 'menu-bg')
       .setDisplaySize(width, height)
       .setTint(0x3d6f9a)
       .setAlpha(0.18);
-
-    this.add.rectangle(width / 2, height / 2, width, height, 0x0b2535, 0.55);
-    this.add.circle(width * 0.18, height * 0.24, 180, 0x1c4f71, 0.12);
-    this.add.circle(width * 0.82, height * 0.18, 120, 0xf4b860, 0.08);
+    const backdropTint = this.add.rectangle(width / 2, height / 2, width, height, 0x0b2535, 0.55);
+    const backdropGlow = this.add.circle(width * 0.18, height * 0.24, 180, 0x1c4f71, 0.12);
+    const backdropWarmGlow = this.add.circle(width * 0.82, height * 0.18, 120, 0xf4b860, 0.08);
+    backdrop.add([backdropImage, backdropTint, backdropGlow, backdropWarmGlow]);
 
     this.add.text(40, 28, 'BATTLE DICE: AUTOROLLER', {
       fontFamily: 'Orbitron',

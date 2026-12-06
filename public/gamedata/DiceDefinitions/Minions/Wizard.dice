@@ -28,6 +28,7 @@
       }
     }
   ],
+  "isMinion": true,
   "accent": "#7fd7ff",
   "targetingMode": "Nearest"
 }
